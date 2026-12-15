@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Medal Rush: Track &amp; Field Party</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='38' r='20' fill='%23ffd34d' stroke='%23b8860b' stroke-width='4'/><path d='M20 4l12 18L44 4' fill='none' stroke='%23d62828' stroke-width='7'/></svg>">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -19,7 +19,7 @@
   <div id="side"></div>
   <div id="lanes"></div>
   <div id="center"></div>
-  <button id="skipBtn" class="hidden">Skip CPU turn ▶▶ (Esc)</button>
+  <button id="skipBtn" class="hidden">Skip bot turns ⏭ (Esc)</button>
 </div>
 <div id="touch" class="hidden"><button id="tTap">TAP</button><button id="tAct">ACTION</button></div>
 
@@ -42,7 +42,7 @@
     <div class="card wide">
       <h2>Pick an event</h2>
       <div id="events"></div>
-      <div class="row end"><button id="lbBtn" class="ghost">Leaderboards</button><button id="sndBtn" class="ghost">Sound: on</button><button id="startBtn" class="go">START ▶</button></div>
+      <div class="row end"><button id="lbBtn" class="ghost">Leaderboards</button><button id="botBtn" class="ghost" title="Bots' long jump, javelin and lifting turns">Bot turns: watch</button><button id="sndBtn" class="ghost">Sound: on</button><button id="startBtn" class="go">START ▶</button></div>
     </div>
   </div>
   <div class="foot">Hold nothing — <b>tap</b> to the rhythm! Keep the needle in the <span class="g">green</span>.</div>
@@ -100,12 +100,12 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
-<script src="js/audio.js?v=23"></script>
-<script src="js/world.js?v=23"></script>
-<script src="js/athlete.js?v=23"></script>
-<script src="js/net.js?v=23"></script>
-<script src="js/events.js?v=23"></script>
-<script src="js/cine.js?v=23"></script>
-<script src="js/game.js?v=23"></script>
+<script src="js/audio.js?v=24"></script>
+<script src="js/world.js?v=24"></script>
+<script src="js/athlete.js?v=24"></script>
+<script src="js/net.js?v=24"></script>
+<script src="js/events.js?v=24"></script>
+<script src="js/cine.js?v=24"></script>
+<script src="js/game.js?v=24"></script>
 </body>
 </html>

@@ -24,7 +24,7 @@ const store = {
 const G = {
   screen: 'menu', locals: store.get('mr_locals', [{ name: 'Player 1', color: COLORS[0] }]), cpuN: store.get('mr_cpu', 3),
   pick: 'sprint', sess: null, ev: null, parts: [], athletes: new Map(), timeScale: 1,
-  lobby: { players: [], seen: new Map() }, lastHost: 0, joined: false
+  lobby: { players: [], seen: new Map() }, lastHost: 0, joined: false, skipBots: store.get('mr_skipbots', false)
 };
 if (!Array.isArray(G.locals) || !G.locals.length) G.locals = [{ name: 'Player 1', color: COLORS[0] }];
 
@@ -101,6 +101,7 @@ function onEv(m) {
   G.parts.forEach(p => p.ath.g.visible = true);
   show('hud'); HUD.clear(); World.conf.stop();
   G.ev = EVENTS[key].make(G.parts, m.seed, ctx);
+  World.warm();
   const n = G.sess.program.length; HUD.title(EVENTS[key].name.toUpperCase() + (n > 1 ? `  ·  EVENT ${m.i + 1}/${n}` : ''));
   World.excite(0.4);
 }
@@ -190,6 +191,7 @@ function ceremony(top) {
     a.g.visible = true; a.g.position.set(P.x + xs[i], hs[i], P.z); a.face(Math.PI); a.g.rotation.z = 0; a.spine.rotation.z = 0; a.setPose(POSES.stand);
     a.spine.add(medalMesh(i + 1));
   });
+  World.warm();
   World.camTo(V3(P.x - 3, 2.2, P.z - 8), V3(P.x, 1.4, P.z), 1.5, 40); World.camSnap();
   World.excite(1); Audio2.fanfare(); Audio2.cheer(1.5);
   const names = ['GOLD', 'SILVER', 'BRONZE'], shots = [
@@ -338,6 +340,7 @@ function renderMenu() {
   $('addP').disabled = G.locals.length >= 4;
   $('cpuN').value = G.cpuN; $('cpuV').textContent = G.cpuN;
   $('sndBtn').textContent = 'Sound: ' + (Audio2.muted ? 'off' : 'on');
+  $('botBtn').textContent = 'Bot turns: ' + (G.skipBots ? 'skip' : 'watch');
 }
 function startLocal() {
   Audio2.init();
@@ -363,15 +366,16 @@ function route(code, down, e) {
   let hit = false;
   localParts().forEach(p => {
     const k = KEYSETS[p.ks || 0];
-    if (code === k.tap || (code === 'Space' && (p.ks || 0) === 0)) { if (down) G.ev.input(p, 'tap', true); hit = true; }
-    else if (code === k.act) { G.ev.input(p, 'act', down); hit = true; }
+    const ts = e && e.timeStamp;
+    if (code === k.tap || (code === 'Space' && (p.ks || 0) === 0)) { if (down) G.ev.input(p, 'tap', true, ts); hit = true; }
+    else if (code === k.act) { G.ev.input(p, 'act', down, ts); hit = true; }
   });
   return hit;
 }
 addEventListener('keydown', e => {
   if (e.target && e.target.tagName === 'INPUT') return;
   Audio2.init();
-  if (e.code === 'Escape' && G.ev && !$('skipBtn').classList.contains('hidden')) { G.timeScale = 6; return; }
+  if (e.code === 'Escape' && G.ev && !$('skipBtn').classList.contains('hidden')) { skipBots(); return; }
   if (e.code === 'Enter' && G.screen === 'results' && Net.host) { hostContinue(); return; }
   if (e.repeat) { if (G.ev && /Key|Arrow|Space/.test(e.code)) e.preventDefault(); return; }
   if (Cine.skip() || Replay.skip()) { e.preventDefault(); return; }
@@ -380,9 +384,10 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (e.target && e.target.tagName === 'INPUT') return; if (route(e.code, false, e)) e.preventDefault(); });
 function touchVis() { const coarse = matchMedia('(pointer:coarse)').matches; $('touch').classList.toggle('hidden', !(coarse && G.screen === 'hud' && localParts().length)); }
 function touchBtn(el, kind) {
-  const go = down => ev => { ev.preventDefault(); Audio2.init(); if (down && (Cine.skip() || Replay.skip())) return; const p = localParts()[0]; if (p && G.ev) { if (kind === 'tap') { if (down) G.ev.input(p, 'tap', true); } else G.ev.input(p, 'act', down); } };
-  el.addEventListener('touchstart', go(true), { passive: false }); el.addEventListener('touchend', go(false), { passive: false });
-  el.addEventListener('mousedown', go(true)); el.addEventListener('mouseup', go(false));
+  // pointer events: every finger / click is its own press, so fast two-finger mashing all counts
+  const go = down => ev => { ev.preventDefault(); Audio2.init(); if (down) try { el.setPointerCapture(ev.pointerId); } catch (e) { } if (down && (Cine.skip() || Replay.skip())) return; const p = localParts()[0]; if (p && G.ev) { if (kind === 'tap') { if (down) G.ev.input(p, 'tap', true, ev.timeStamp); } else G.ev.input(p, 'act', down, ev.timeStamp); } };
+  el.addEventListener('pointerdown', go(true)); el.addEventListener('pointerup', go(false)); el.addEventListener('pointercancel', go(false));
+  el.addEventListener('contextmenu', e => e.preventDefault());
 }
 touchBtn($('tTap'), 'tap'); touchBtn($('tAct'), 'act');
 $('c').addEventListener('pointerdown', () => { Cine.skip() || Replay.skip(); });
@@ -398,11 +403,14 @@ $('codeIn').onkeydown = e => { if (e.key === 'Enter') joinOnline($('codeIn').val
 $('lbBtn').onclick = () => showBoards();
 $('lbClose').onclick = () => { show('menu'); };
 $('sndBtn').onclick = () => { Audio2.init(); Audio2.toggle(); renderMenu(); };
+$('botBtn').onclick = () => { G.skipBots = !G.skipBots; store.set('mr_skipbots', G.skipBots); renderMenu(); };
 $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Invite link copied!'), () => { $('lobLink').select(); document.execCommand('copy'); toast('Invite link copied!'); }); };
 $('leaveBtn').onclick = () => leaveOnline('');
 $('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; hostStartSession(G.pick === 'full' ? FULL_PROGRAM.slice() : [G.pick]); };
 $('resNext').onclick = hostContinue;
-$('skipBtn').onclick = () => { G.timeScale = 6; };
+/* skipping only ever touches bots: friends' turns always play out */
+function skipBots() { G.skipBots = true; store.set('mr_skipbots', true); $('skipBtn').classList.add('hidden'); toast('Skipping bot turns (change it on the menu)'); if (G.ev && G.ev.skipNow) G.ev.skipNow(); }
+$('skipBtn').onclick = skipBots;
 eventCards($('events')); eventCards($('events2'), () => pushLobby());
 renderMenu();
 
@@ -465,6 +473,7 @@ function frame(now) {
   if (G.ev && G.ev.afterRender) G.ev.afterRender();
   fpsN++; fpsT += dt; if (fpsT > 1) { $('fps').textContent = Math.round(fpsN / fpsT) + ' fps · ' + World_crowdCount + ' fans'; fpsN = 0; fpsT = 0; }
 }
+World.warm();
 requestAnimationFrame(frame);
 
 // invite link: ?room=CODE joins straight away

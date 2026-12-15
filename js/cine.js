@@ -75,7 +75,7 @@ const Cine = {
   /* shot: { d, p0, p1, l0, l1, fov, cam(u)->{p,l}, on() } */
   play(shots, onDone, skippable = true) {
     this.end(false);
-    this.active = true; this.shots = shots; this.i = 0; this.t = 0; this.onDone = onDone; this.skippable = skippable;
+    this.active = true; this.shots = shots; this.i = 0; this.t = 0; this.started = performance.now(); this.onDone = onDone; this.skippable = skippable;
     World.rig.lock = true; TV.letterbox(true); TV.skipHint(skippable);
     this.startShot();
   },
@@ -89,7 +89,7 @@ const Cine = {
     World.setCam(this._p, this._l, s.fov ? (Array.isArray(s.fov) ? s.fov[0] + (s.fov[1] - s.fov[0]) * e : s.fov) : null);
     if (this.t >= s.d) { this.i++; this.t = 0; if (this.i >= this.shots.length) this.end(true); else this.startShot(); }
   },
-  skip() { if (this.active && this.skippable) { this.end(true); return true; } return false; },
+  skip() { if (this.active && this.skippable) { if (performance.now() - this.started > 500) this.end(true); return true; } return false; },
   end(callDone) {
     if (!this.active) return; this.active = false; World.rig.lock = false; TV.letterbox(false); TV.skipHint(false); TV.hideLower();
     const f = this.onDone; this.onDone = null; if (callDone && f) f();
@@ -98,35 +98,49 @@ const Cine = {
 
 /* ---------- motion recorder + slow-motion replay ---------- */
 class Rec {
-  constructor(aths, extras) { this.aths = aths; this.extras = extras || []; this.buf = []; this.t = 0; this.marks = {}; }
-  tick(dt) {
-    this.t += dt;
-    this.buf.push({ t: this.t, a: this.aths.map(a => [a.g.position.x, a.g.position.y, a.g.position.z, a.g.rotation.y, a.g.visible, POSE_KEYS.map(k => a.pose[k])]), e: this.extras.map(o => [o.position.x, o.position.y, o.position.z, o.rotation.x, o.rotation.y, o.rotation.z, o.visible]) });
-    while (this.buf.length > 2 && this.t - this.buf[0].t > 7) this.buf.shift();
+  /* fixed-size ring buffer (no per-frame allocations) of athlete poses + extra objects */
+  constructor(aths, extras) {
+    this.aths = aths; this.extras = extras || []; this.t = 0; this.marks = {};
+    this.K = POSE_KEYS.length; this.SA = 5 + this.K; this.SE = 7; this.S = aths.length * this.SA + 8 * this.SE;
+    this.cap = 7 * 60 + 8; this.data = new Float32Array(this.cap * this.S); this.times = new Float64Array(this.cap); this.n = 0; this.head = 0;
   }
+  tick(dt) {
+    this.t += dt; const S = this.S, o0 = this.head * S, D = this.data;
+    this.times[this.head] = this.t;
+    this.aths.forEach((a, i) => { let o = o0 + i * this.SA; const P = a.g.position; D[o++] = P.x; D[o++] = P.y; D[o++] = P.z; D[o++] = a.g.rotation.y; D[o++] = a.g.visible ? 1 : 0; for (let k = 0; k < this.K; k++) D[o++] = a.pose[POSE_KEYS[k]]; });
+    const eb = o0 + this.aths.length * this.SA;
+    this.extras.forEach((e, i) => { if (i >= 8) return; let o = eb + i * this.SE; D[o++] = e.position.x; D[o++] = e.position.y; D[o++] = e.position.z; D[o++] = e.rotation.x; D[o++] = e.rotation.y; D[o++] = e.rotation.z; D[o++] = e.visible ? 1 : 0; });
+    this.head = (this.head + 1) % this.cap; this.n = Math.min(this.cap, this.n + 1);
+  }
+  idx(j) { return (this.head - this.n + j + this.cap) % this.cap; }   // j-th oldest frame
+  time(j) { return this.times[this.idx(j)]; }
+  get length() { return this.n; }
   mark(name) { this.marks[name] = this.t; }
 }
 const Replay = {
   active: false, _pose: null,
   /* plays rec between t0..t1 at speed, with a camera function cam(u, rec) */
   play(rec, t0, t1, speed, cam, onDone) {
-    if (!rec || rec.buf.length < 3) { onDone && onDone(); return false; }
-    t0 = Math.max(rec.buf[0].t, t0); t1 = Math.min(rec.buf[rec.buf.length - 1].t, t1);
+    if (!rec || rec.length < 3) { onDone && onDone(); return false; }
+    t0 = Math.max(rec.time(0), t0); t1 = Math.min(rec.time(rec.length - 1), t1);
     if (t1 - t0 < 0.3) { onDone && onDone(); return false; }
-    this.active = true; this.rec = rec; this.t0 = t0; this.t1 = t1; this.rt = t0; this.speed = speed; this.cam = cam; this.onDone = onDone; this.idx = 0;
+    this.active = true; this.rec = rec; this.t0 = t0; this.t1 = t1; this.rt = t0; this.speed = speed; this.cam = cam; this.onDone = onDone; this.idx = 0; this.started = performance.now();
     this._pose = this._pose || mkPose();
     World.rig.lock = true; TV.replay(true); TV.letterbox(true); TV.skipHint(true); World.whiteFlash(0.5); Audio2.whoosh();
     this.apply(); return true;
   },
   apply() {
-    const B = this.rec.buf; while (this.idx < B.length - 2 && B[this.idx + 1].t < this.rt) this.idx++;
-    const f0 = B[this.idx], f1 = B[Math.min(B.length - 1, this.idx + 1)], k = clamp((this.rt - f0.t) / Math.max(1e-4, f1.t - f0.t), 0, 1);
-    this.rec.aths.forEach((a, i) => {
-      const A = f0.a[i], C = f1.a[i];
-      a.g.position.set(A[0] + (C[0] - A[0]) * k, A[1] + (C[1] - A[1]) * k, A[2] + (C[2] - A[2]) * k); a.g.rotation.y = A[3]; a.g.visible = A[4];
-      POSE_KEYS.forEach((key, j) => this._pose[key] = A[5][j] + (C[5][j] - A[5][j]) * k); a.setPose(this._pose);
+    const R = this.rec, D = R.data, S = R.S; while (this.idx < R.length - 2 && R.time(this.idx + 1) < this.rt) this.idx++;
+    const j0 = this.idx, j1 = Math.min(R.length - 1, j0 + 1), t0 = R.time(j0), t1 = R.time(j1);
+    const k = clamp((this.rt - t0) / Math.max(1e-4, t1 - t0), 0, 1), b0 = R.idx(j0) * S, b1 = R.idx(j1) * S;
+    const L = (o) => D[b0 + o] + (D[b1 + o] - D[b0 + o]) * k;
+    R.aths.forEach((a, i) => {
+      const o = i * R.SA;
+      a.g.position.set(L(o), L(o + 1), L(o + 2)); a.g.rotation.y = D[b0 + o + 3]; a.g.visible = D[b0 + o + 4] > 0.5;
+      for (let q = 0; q < R.K; q++) this._pose[POSE_KEYS[q]] = L(o + 5 + q); a.setPose(this._pose);
     });
-    this.rec.extras.forEach((o, i) => { const A = f0.e[i], C = f1.e[i]; o.position.set(A[0] + (C[0] - A[0]) * k, A[1] + (C[1] - A[1]) * k, A[2] + (C[2] - A[2]) * k); o.rotation.set(A[3], A[4], A[5]); o.visible = A[6]; });
+    const eb = R.aths.length * R.SA;
+    R.extras.forEach((e, i) => { if (i >= 8) return; const o = eb + i * R.SE; e.position.set(L(o), L(o + 1), L(o + 2)); e.rotation.set(D[b0 + o + 3], D[b0 + o + 4], D[b0 + o + 5]); e.visible = D[b0 + o + 6] > 0.5; });
     const u = (this.rt - this.t0) / (this.t1 - this.t0), c = this.cam(clamp(u, 0, 1), this.rec);
     World.setCam(c.p, c.l, c.fov);
   },
@@ -135,7 +149,7 @@ const Replay = {
     this.rt += dt * this.speed; this.apply();
     if (this.rt >= this.t1) this.stop(true);
   },
-  skip() { if (this.active) { this.stop(true); return true; } return false; },
+  skip() { if (this.active) { if (performance.now() - this.started > 700) this.stop(true); return true; } return false; },
   stop(done) {
     if (!this.active) return; this.active = false; World.rig.lock = false; TV.replay(false); TV.letterbox(false); TV.skipHint(false);
     const f = this.onDone; this.onDone = null; if (done && f) f();

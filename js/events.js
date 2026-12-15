@@ -5,7 +5,7 @@
    players, and CPUs on the host) and replicates the rest.
    The host (or the single local machine) makes the referee calls.
    ============================================================ */
-const RHY = { MAXR: 12, G0: 5.2 / 12, G1: 8.0 / 12 };
+const RHY = { MAXR: 12, G0: 5.2 / 12, G1: 9.0 / 12 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const DEG = Math.PI / 180;
 function mulberry(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -14,7 +14,7 @@ function mulberry(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6
 function rhyReset(r) { r.rate = 0; r.lastTap = -99; r.over = 0; r.stumble = 0; r.needle = 0; r.v = 0; }
 function rhyTap(r, now) {
   if (r.lastTap < -50) r.rate = 4.6;
-  else { const inst = 1 / Math.max(0.045, now - r.lastTap); r.rate = r.rate * 0.55 + inst * 0.45; }
+  else { const inst = 1 / Math.max(0.06, now - r.lastTap); r.rate = r.rate * 0.55 + inst * 0.45; }
   r.lastTap = now;
 }
 function rhyNeedle(r, now) {
@@ -28,11 +28,18 @@ function rhySpeed(r, n, vmax, dt) {
   let vT, ev = null;
   if (n < RHY.G0) { vT = vmax * 0.93 * Math.pow(n / RHY.G0, 1.25); r.over = Math.max(0, r.over - dt * 2); }
   else if (n <= RHY.G1) { const c = 1 - Math.abs((n - (RHY.G0 + RHY.G1) / 2) / ((RHY.G1 - RHY.G0) / 2)); vT = vmax * (0.965 + 0.035 * c); r.over = Math.max(0, r.over - dt * 2); }
-  else { vT = vmax * 0.85; r.over += dt; if (r.over > 0.75) { r.stumble = 0.9; r.v *= 0.55; r.over = 0; ev = 'stumble'; } }
+  else { vT = vmax * 0.85; r.over += dt; if (r.over > 1.0) { r.stumble = 0.9; r.v *= 0.55; r.over = 0; ev = 'stumble'; } }
   if (r.stumble > 0) { r.stumble -= dt; vT = Math.min(vT, r.v * 0.8); }
   const k = vT > r.v ? 0.8 : 1.6;
   r.v += (vT - r.v) * (1 - Math.exp(-k * dt));
   return { vT, ev };
+}
+
+/* game time of a key press: frame time + how long after that frame the key went down
+   (keeps fast mashing accurate even when several presses land in one frame) */
+function tapTime(ev, gameT, ts) {
+  const off = ts && ev.wall ? clamp((ts - ev.wall) / 1000, -0.05, 0.05) : 0;
+  return gameT + off;
 }
 
 /* ---------- CPU brain for tapping ---------- */
@@ -194,19 +201,20 @@ class RaceEv {
     World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
     World.excite(0.12); this.ctx.hud.clock('0.00');
   }
-  input(p, kind, down) {
+  input(p, kind, down, ts) {
     if (!down || p.r.dq) return;
     const r = p.r;
+    const now = Math.max(this.raceT > 0 ? 0.0001 : 0, tapTime(this, this.raceT, ts), r.lastTap + 0.002);
     if (this.phase === 'set') { if (this.ctx.isOwner(p)) { this.ctx.send({ t: 'fs', pid: p.id }); } return; }
     if (this.phase !== 'run' || r.st === 'done' || r.st === 'dq') return;
     if (kind === 'tap') {
-      if (r.react === null) { r.react = this.raceT; if (r.react < 0.1) { r.react = null; this.ctx.send({ t: 'fs', pid: p.id }); return; } r.st = 'run'; if (p.brain) p.brain.next = this.raceT + 0.16; if (this.ctx.isLocalHuman(p) && r.react < 0.17) TV.pop('GREAT START!', 'green small', 1100); }
-      rhyTap(r, this.raceT);
+      if (r.react === null) { r.react = Math.max(0, now); if (r.react < 0.1) { r.react = null; this.ctx.send({ t: 'fs', pid: p.id }); return; } r.st = 'run'; if (p.brain) p.brain.next = this.raceT + 0.16; if (this.ctx.isLocalHuman(p) && r.react < 0.17) TV.pop('GREAT START!', 'green small', 1100); }
+      rhyTap(r, now);
       if (this.ctx.isLocalHuman(p)) Audio2.tap();
     } else if (kind === 'act' && this.hurdles && r.react !== null && r.air < 0 && r.x > 1) { r.air = 0; r.tox = r.x; }
   }
   update(dt) {
-    this.t += dt;
+    this.t += dt; this.wall = performance.now();
     const ctx = this.ctx;
     if (this.phase === 'intro') {
       this.parts.forEach(p => { p.ath.blendTo(p === this.introP ? POSES.cheer : POSES.ready, dt, 4); p.ath.g.position.y = p === this.introP ? 0 : Math.abs(Math.sin(this.t * 4 + p.lane)) * 0.04; });
@@ -379,19 +387,33 @@ class TurnEv {
   part(id) { return this.parts.find(p => p.id === id); }
   hostNext() {
     if (this.dead || !this.ctx.isHost()) return;
+    clearTimeout(this.skipT);
     const nx = this.nextTurn();
     if (!nx) { this.ctx.finish(this.rows(), 'desc'); return; }
+    const p = this.part(nx.pid);
+    if (p && p.cpu && G.skipBots) {
+      // bots' attempts are worked out instantly: no run-up to sit through
+      this.ctx.send(Object.assign({ t: 'att', pid: p.id, n: nx.n, kg: nx.kg, skip: 1 }, this.quickAtt(p, nx)));
+      this.skipT = setTimeout(() => this.hostNext(), 450); return;
+    }
     this.ctx.send(Object.assign({ t: 'turn' }, nx));
+  }
+  /* skip the bot attempt that is playing right now */
+  skipNow() {
+    const p = this.active; if (!this.ctx.isHost() || !p || !p.cpu || this.attemptDone) return;
+    this.ctx.send({ t: 'att', pid: p.id, n: this.turnN, kg: this.st && this.st.kg, skip: 1, ...this.quickAtt(p, { n: this.turnN, kg: this.st && this.st.kg }) });
   }
   msg(m) {
     if (m.t === 'turn') this.startTurn(m);
     else if (m.t === 'att') {
       const p = this.part(m.pid); if (!p) return;
+      p._done = p._done || new Set(); if (p._done.has(m.n)) return; p._done.add(m.n);
+      if (m.skip) { TV.lower(pFlag(p), p.name, 'BOT · ' + (this.skipText ? this.skipText(m) : (m.ok ? 'OK' : 'X')), 1300); if (p === this.active && this.st) { this.st.p.ath.setPose(POSES.ready); } }
       if (p === this.active) { this.attemptDone = true; TV.counter(null); if (m.timeout) TV.pop('TIME OUT', 'red', 1500); }
       if (p.att.length <= m.n) p.att[m.n] = m.val;
       this.recordAtt(p, m);
       this.refreshSide();
-      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, m.ok && G.timeScale === 1 ? 5400 : 2300); }
+      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, m.skip ? 400 : m.ok ? 5400 : 2300); }
     } else this.msg2 && this.msg2(m);
   }
   playIntro(site) {
@@ -416,7 +438,7 @@ class TurnEv {
     if (this.card) { this.card.remove(); this.card = null; }
     if (this.ctx.isLocalHuman(p) || p.cpu || true) this.card = new Card(p, this.ctx.isLocalHuman(p) ? this.ctx.keysHint(p, this.actName) : (p.cpu ? 'CPU athlete' : 'Online player'), true);
     TV.lower(pFlag(p), p.name, pCode(p) + ' · ' + this.turnLabel(m) + (p.cpu ? '' : ' · ' + pTag(p)), 2600);
-    this.ctx.setSkippable(p.cpu && !Net.online);
+    this.ctx.setSkippable(p.cpu && Net.host);
     this.beginAttempt(p, m);
     this.refreshSide();
     if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, 30000); }
@@ -447,6 +469,15 @@ class RunupEv extends TurnEv {
   sideVal(p) { const s = p.att.map(v => v == null ? 'X' : v.toFixed(2)).join(' · '); return s || '-'; }
   recordAtt(p, m) { if (m.val != null && (p.best == null || m.val > p.best)) p.best = m.val; }
   rows() { return this.parts.map(p => ({ pid: p.id, val: p.best, note: p.best == null ? 'NM' : '', att: p.att.map(v => v == null ? 'X' : v.toFixed(2)).join('  ') })); }
+  quickAtt(p) {
+    const r = this.rnd, sk = p.skill || 0.6;
+    const v = this.vmax * clamp(0.87 + 0.11 * sk + (r() - 0.5) * 0.06, 0.6, 1);
+    const ang = this.optAng + (r() - 0.5) * 18 * (1.2 - sk);
+    const foul = r() < 0.12 * (1.25 - sk) || (this.key === 'javelin' && ang < 9);
+    const d = this.distance(v, ang) - (0.05 + r() * 0.45 * (1.2 - sk));
+    return foul ? { val: null, ok: false } : { val: +d.toFixed(2), ok: true };
+  }
+  skipText(m) { return m.ok ? m.val.toFixed(2) + ' m' : 'FOUL'; }
   beginAttempt(p, m) {
     this.lineup();
     const s = this.st = { p, ph: 'ready', x: this.start, v: 0, ang: 0, n: 0, fl: null, netX: this.start, netV: 0, netT: 0 };
@@ -463,9 +494,9 @@ class RunupEv extends TurnEv {
       p.ath.g.position.set(this.waitX + (i % 4) * 1.1, 0, this.waitZ + Math.floor(i / 4) * 1.1); p.ath.face(this.waitFace); p.ath.g.position.y = 0;
     });
   }
-  input(p, kind, down) {
+  input(p, kind, down, ts) {
     const s = this.st; if (!s || s.p !== p || !this.ctx.isOwner(p)) return;
-    if (kind === 'tap' && down && (s.ph === 'ready' || s.ph === 'run')) { if (s.ph === 'ready' && this.tt < 0.6 || Cine.active) return; s.ph = 'run'; rhyTap(s, this.tt); if (this.ctx.isLocalHuman(p)) Audio2.tap(); }
+    if (kind === 'tap' && down && (s.ph === 'ready' || s.ph === 'run')) { if (s.ph === 'ready' && this.tt < 0.6 || Cine.active) return; s.ph = 'run'; rhyTap(s, Math.max(tapTime(this, this.tt, ts), s.lastTap + 0.002)); if (this.ctx.isLocalHuman(p)) Audio2.tap(); }
     else if (kind === 'act' && s.ph === 'run' && down) { s.ph = 'hold'; s.ang = 0; }
     else if (kind === 'act' && s.ph === 'hold' && !down) this.release(s);
   }
@@ -481,7 +512,7 @@ class RunupEv extends TurnEv {
       if (Math.abs(m.ang - this.optAng) <= 3 && !m.foul && this.ctx.isLocalHuman(s.p)) TV.pop('PERFECT ANGLE!', 'green small', 1200); }
   }
   update(dt) {
-    this.t += dt; this.tt += dt;
+    this.t += dt; this.tt += dt; this.wall = performance.now();
     const s = this.st; if (!s) return;
     const p = s.p, ath = p.ath, owned = this.ctx.isOwner(p);
     if (s.ph !== 'ready') this.tickRec(dt);
@@ -673,6 +704,12 @@ class LiftEv extends TurnEv {
     if (m.ok) { if (!p.best || m.kg > p.best) p.best = m.kg; } else { this.misses.set(p.id, (this.misses.get(p.id) || 0) + 1); this.lastRoundFails = (this.lastRoundFails || 0) + 1; }
   }
   rows() { return this.parts.map(p => ({ pid: p.id, val: p.best || null, note: p.best ? '' : 'NM', att: (this.misses.get(p.id) || 0) + ' miss', tie: -(this.misses.get(p.id) || 0) })); }
+  quickAtt(p, nx) {
+    const kg = nx.kg || WL_LADDER[Math.max(0, this.round - 1)], d = clamp((kg - 100) / 120, 0, 1.3), sk = p.skill || 0.6;
+    const ok = this.rnd() < clamp(1.08 - d * (1.2 - sk * 0.65), 0.04, 0.97);
+    return { kg, val: ok ? kg : null, ok };
+  }
+  skipText(m) { return m.kg + ' kg ' + (m.ok ? 'GOOD' : 'NO LIFT'); }
   lineup() {
     this.parts.forEach((p, i) => { if (p === this.active) return; p.ath.g.position.set(this.W.x + 5.5 + (i % 3) * 0.9, 0, this.W.z - 1.5 + Math.floor(i / 3) * 1.0); p.ath.face(-Math.PI / 2 - 0.5); p.ath.g.position.y = 0; });
   }

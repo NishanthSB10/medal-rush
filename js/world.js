@@ -544,7 +544,7 @@ const World = (() => {
   function mexicanWave(sec = 10) { crowd.waveT = sec; }
 
   /* ---------- post-processing: bloom + filmic grade + vignette ---------- */
-  let composer = null, bloom = null, grade = null;
+  let composer = null, bloom = null, grade = null, renderPass = null;
   function setupFX() {
     if (lowGfx || !THREE.EffectComposer || !THREE.UnrealBloomPass || !renderer.capabilities.isWebGL2) return;
     try {
@@ -552,7 +552,7 @@ const World = (() => {
       const RT = THREE.WebGLMultisampleRenderTarget || THREE.WebGLRenderTarget;
       const rt = new RT(sz.x, sz.y, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
       composer = new THREE.EffectComposer(renderer, rt);
-      composer.addPass(new THREE.RenderPass(scene, camera));
+      renderPass = new THREE.RenderPass(scene, camera); composer.addPass(renderPass);
       bloom = new THREE.UnrealBloomPass(new THREE.Vector2(sz.x / 2, sz.y / 2), 0.38, 0.55, 1.15); composer.addPass(bloom);
       grade = new THREE.ShaderPass({
         uniforms: { tDiffuse: { value: null }, exposure: { value: 0.82 }, vig: { value: 0.45 }, sat: { value: 1.2 }, time: { value: 0 }, flash: { value: 0 } },
@@ -585,19 +585,18 @@ const World = (() => {
 
   const photoCam = new THREE.PerspectiveCamera(16, 16 / 9, 0.1, 400);
   function snapPhoto(canvas2d, x) {
-    // render a side-on finish-line frame into a 2D canvas (plain render path with tone mapping)
-    photoCam.position.set(x, 2.6, TR.R1 - 16); photoCam.lookAt(x, 0.9, TR.laneZ(3.5));
-    photoCam.aspect = canvas2d.width / canvas2d.height; photoCam.updateProjectionMatrix();
-    const tm = renderer.toneMapping, oe = renderer.outputEncoding, ul = skyMat.uniforms.uLin.value;
-    if (composer) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputEncoding = THREE.sRGBEncoding; skyMat.uniforms.uLin.value = 0; }
-    renderer.setRenderTarget(null); renderer.render(scene, photoCam);
-    const g = canvas2d.getContext('2d');
+    // side-on finish-line frame, rendered through the same pipeline (no material recompiles)
     const src = renderer.domElement, sw = src.width, sh = src.height, ar = canvas2d.width / canvas2d.height;
+    photoCam.aspect = sw / sh; photoCam.updateProjectionMatrix();
+    photoCam.position.set(x, 2.6, TR.R1 - 16); photoCam.lookAt(x, 0.9, TR.laneZ(3.5));
+    if (composer) { renderPass.camera = photoCam; composer.render(); renderPass.camera = camera; }
+    else renderer.render(scene, photoCam);
     let cw = sw, ch = sw / ar; if (ch > sh) { ch = sh; cw = sh * ar; }
-    g.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, canvas2d.width, canvas2d.height);
-    if (composer) { renderer.toneMapping = tm; renderer.outputEncoding = oe; skyMat.uniforms.uLin.value = ul; }
+    canvas2d.getContext('2d').drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, canvas2d.width, canvas2d.height);
     render();
   }
+  /* compile every material up front so nothing stalls the first time it comes into view */
+  function warm() { try { renderer.compile(scene, camera); } catch (e) { } }
   let flashV = 0;
   function whiteFlash(v = 0.6) { flashV = Math.max(flashV, v); }
 
@@ -628,6 +627,6 @@ const World = (() => {
   }
   function render() { if (composer) composer.render(); else renderer.render(scene, camera); }
 
-  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, judgeLights, podium, conf, puff, crowdU, get fx() { return !!composer; }, get time() { return t; } };
+  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU, get fx() { return !!composer; }, get time() { return t; } };
 })();
 var World_adTex, World_crowdCount;
