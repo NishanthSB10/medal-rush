@@ -62,9 +62,41 @@ const AthGeo = (() => {
     thigh: c(0.085, 0.058, 0.44), shin: c(0.058, 0.038, 0.43), shorts: c(0.098, 0.088, 0.2),
     uarm: c(0.048, 0.04, 0.29), farm: c(0.04, 0.03, 0.27), neck: c(0.05, 0.055, 0.12, 10),
     shoe: (() => { const g = new THREE.BoxGeometry(0.1, 0.075, 0.26); g.translate(0, -0.035, 0.055); return g; })(),
-    bib: new THREE.PlaneGeometry(0.17, 0.13)
+    bib: new THREE.PlaneGeometry(0.17, 0.13),
+    face: new THREE.SphereGeometry(1, 24, 16, Math.PI / 2 - 1.0, 2.0, 0.85, 1.35)
   };
 })();
+
+/* painted face decals (eyes, brows, mouth), cached per style + brow colour */
+const _faceMats = new Map();
+function AthFace(style, browCol) {
+  const key = style + '_' + browCol; if (_faceMats.has(key)) return _faceMats.get(key);
+  const tex = World.ctex(256, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const bc = '#' + new THREE.Color(browCol).multiplyScalar(0.8).getHexString();
+    const eyeY = 86 + (style % 2) * 4, ex = 46;
+    [-1, 1].forEach(sd => {
+      const cx = w / 2 + sd * ex;
+      // eye socket shade
+      const rg = g.createRadialGradient(cx, eyeY, 4, cx, eyeY, 26); rg.addColorStop(0, 'rgba(60,30,20,0.18)'); rg.addColorStop(1, 'rgba(60,30,20,0)'); g.fillStyle = rg; g.fillRect(cx - 30, eyeY - 30, 60, 60);
+      g.fillStyle = '#f4f1ea'; g.beginPath(); g.ellipse(cx, eyeY, 15, 8.5, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = ['#3b2314', '#1f3550', '#2c4a22', '#24160c'][style]; g.beginPath(); g.arc(cx + sd * -1, eyeY + 0.5, 7.2, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#050505'; g.beginPath(); g.arc(cx + sd * -1, eyeY + 0.5, 3.4, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(cx + sd * -1 + 2.5, eyeY - 2.5, 1.8, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(30,15,10,0.85)'; g.lineWidth = 2.6; g.beginPath(); g.ellipse(cx, eyeY, 15, 8.5, 0, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
+      // brow
+      g.strokeStyle = bc; g.lineCap = 'round'; g.lineWidth = style === 2 ? 6 : 8.5;
+      g.beginPath(); g.moveTo(cx - sd * 17, eyeY - 18 + (style === 3 ? 3 : 0)); g.quadraticCurveTo(cx, eyeY - 27, cx + sd * 19, eyeY - 20 - (style === 3 ? 3 : 0)); g.stroke();
+    });
+    // mouth
+    g.strokeStyle = 'rgba(110,40,35,0.9)'; g.lineWidth = 5; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(w / 2 - 20, 176); g.quadraticCurveTo(w / 2, 182 + (style === 1 ? 4 : 0), w / 2 + 20, 176); g.stroke();
+    g.fillStyle = 'rgba(150,60,55,0.35)'; g.beginPath(); g.ellipse(w / 2, 184, 13, 4, 0, 0, Math.PI * 2); g.fill();
+  }, 1, 1);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  const m = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.05, roughness: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  _faceMats.set(key, m); return m;
+}
 
 class Athlete {
   constructor(o) {
@@ -87,7 +119,7 @@ class Athlete {
     M(AthGeo.torso, kit, this.spine);
     const bibTex = World.ctex(128, 96, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#111'; g.font = 'bold 64px Arial'; g.textAlign = 'center'; g.fillText(String(o.number || 1), w / 2, 72); }, 1, 1);
     const bib = new THREE.Mesh(AthGeo.bib, new THREE.MeshStandardMaterial({ map: bibTex, roughness: 0.8 })); bib.position.set(0, 0.24, 0.103); this.spine.add(bib);
-    const bib2 = bib.clone(); bib2.position.z = -0.103; bib2.rotation.y = Math.PI; this.spine.add(bib2);
+    const bib2 = bib.clone(); bib2.position.z = -0.103; bib2.rotation.y = Math.PI; this.spine.add(bib2); if (o.suit) bib.visible = bib2.visible = false;
     this.chest = G(this.spine, 0, 0.47, 0);
     M(AthGeo.sphere, skin, this.chest, 0.17, -0.01, 0, 0.07, 0.07, 0.07);
     M(AthGeo.sphere, skin, this.chest, -0.17, -0.01, 0, 0.07, 0.07, 0.07);
@@ -97,16 +129,19 @@ class Athlete {
     const hs = o.hairStyle || 0;
     M(AthGeo.sphere, hair, this.headG, 0, 0.15 + (hs === 2 ? 0.02 : 0), -0.012, 0.112, hs === 1 ? 0.085 : 0.1, 0.118);
     if (hs === 2) M(AthGeo.sphere, hair, this.headG, 0, 0.14, -0.12, 0.06, 0.06, 0.06);         // bun
-    M(AthGeo.sphere, skin, this.headG, 0, 0.09, 0.115, 0.022, 0.03, 0.025);                       // nose
-    const eye = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.3 });
-    M(AthGeo.sphere, eye, this.headG, 0.04, 0.125, 0.1, 0.014, 0.014, 0.01); M(AthGeo.sphere, eye, this.headG, -0.04, 0.125, 0.1, 0.014, 0.014, 0.01);
+    M(AthGeo.sphere, skin, this.headG, 0, 0.088, 0.112, 0.02, 0.032, 0.026);                      // nose
+    M(AthGeo.sphere, skin, this.headG, 0, 0.045, 0.03, 0.088, 0.075, 0.09);                        // jaw
+    M(AthGeo.sphere, skin, this.headG, 0.104, 0.105, -0.005, 0.018, 0.03, 0.022); M(AthGeo.sphere, skin, this.headG, -0.104, 0.105, -0.005, 0.018, 0.03, 0.022); // ears
+    const face = new THREE.Mesh(AthGeo.face, AthFace(o.face == null ? (Math.random() * 4) | 0 : o.face, o.hair || 0x1b120c));
+    face.position.set(0, 0.11, 0.005); face.scale.set(0.106, 0.126, 0.116); this.headG.add(face);
     if (o.band) M(new THREE.TorusGeometry(0.108, 0.014, 6, 20), kit, this.headG, 0, 0.16, 0).rotation.x = Math.PI / 2;
     // arms
     const arm = (sg) => {
       const sh = G(this.chest, sg * 0.2, -0.02, 0);
-      M(AthGeo.uarm, skin, sh);
-      const el = G(sh, 0, -0.29, 0); M(AthGeo.sphere, skin, el, 0, 0, 0, 0.042, 0.042, 0.042);
-      M(AthGeo.farm, skin, el);
+      const sl = o.suit ? kit : skin;
+      M(AthGeo.uarm, sl, sh);
+      const el = G(sh, 0, -0.29, 0); M(AthGeo.sphere, sl, el, 0, 0, 0, 0.042, 0.042, 0.042);
+      M(AthGeo.farm, sl, el);
       const wr = G(el, 0, -0.27, 0);
       M(AthGeo.sphere, skin, wr, 0, -0.04, 0.0, 0.04, 0.055, 0.03);
       return { sh, el, wr };
@@ -115,9 +150,10 @@ class Athlete {
     // legs
     const leg = (sg) => {
       const hp = G(this.pelvis, sg * 0.092, -0.04, 0);
-      M(AthGeo.thigh, skin, hp); M(AthGeo.shorts, kit2, hp, 0, 0.01, 0);
-      const kn = G(hp, 0, -0.44, 0); M(AthGeo.sphere, skin, kn, 0, 0, 0, 0.058, 0.058, 0.058);
-      M(AthGeo.shin, skin, kn);
+      const lg = o.suit ? kit2 : skin;
+      M(AthGeo.thigh, lg, hp); M(AthGeo.shorts, kit2, hp, 0, 0.01, 0);
+      const kn = G(hp, 0, -0.44, 0); M(AthGeo.sphere, lg, kn, 0, 0, 0, 0.058, 0.058, 0.058);
+      M(AthGeo.shin, lg, kn);
       const an = G(kn, 0, -0.43, 0); M(AthGeo.shoe, shoe, an);
       return { hp, kn, an };
     };

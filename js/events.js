@@ -126,16 +126,38 @@ class RaceEv {
     parts.forEach(p => { if (ctx.isLocalHuman(p)) this.cards.set(p.id, new Card(p, ctx.keysHint(p, this.hurdles ? 'JUMP' : null))); });
     ctx.hud.title(this.name);
     World.drawScreen(this.name, parts.map(p => ['Lane ' + (p.lane + 1) + '  ' + p.name, p.cpu ? 'CPU' : '']), 'Get ready!');
-    // intro camera
+    this.rec = new Rec(parts.map(p => p.ath)); this.recT = 0;
     World.camTo(V3(this.startX + 16, 2.2, TR.laneZ(6) + 5), V3(this.startX - 1, 0.9, TR.laneZ(3.5)), 1.2, 40); World.camSnap();
-    World.rig.cpos.set(this.startX + 45, 12, TR.R1 - 14);
-    this.introT = 3.2;
-    if (ctx.isHost()) setTimeout(() => this.hostGo(), 3200);
-    ctx.hud.big('', 'Tap your key in rhythm. Keep the needle in the green!');
+    this.introCine();
   }
-  hostGo() { if (this.dead) return; this.ctx.send({ t: 'go', d: 1.1 + this.rnd() * 1.2 }); }
+  introCine() {
+    const ctx = this.ctx, sx = this.startX, E = EVENTS[this.kind], lanes = this.parts.slice().sort((a, b) => a.lane - b.lane);
+    const shots = [
+      { d: 3.4, fov: [55, 48], cam: u => { const a = 2.2 + u * 0.7; return { p: V3(Math.cos(a) * 105, 52 - u * 16, Math.sin(a) * 85), l: V3(0, 0, 12 - u * 4) }; },
+        on: () => { TV.title(E.icon, this.name, eventSub(), 3300); Audio2.cheer(0.6); World.excite(0.5); } },
+      { d: 2.6, fov: 34, p0: V3(TR.FIN + 6, 0.45, TR.ROUT + 0.6), p1: V3(sx + 26, 0.7, TR.ROUT + 0.4), l0: V3(sx, 1.0, TR.laneZ(3.5)), l1: V3(sx - 2, 1.0, TR.laneZ(3.5)) }
+    ];
+    lanes.forEach(p => {
+      const ax = sx - 3, z = TR.laneZ(p.lane), d = ctx.isLocalHuman(p) ? 1.5 : 0.95;
+      shots.push({ d, fov: 30, p0: V3(ax + 3.9, 1.5, z + 1.0), p1: V3(ax + 3.1, 1.45, z + 0.6), l0: V3(ax, 1.35, z), l1: V3(ax, 1.4, z),
+        on: () => { this.introP = p; TV.lower(pFlag(p), p.name, `Lane ${p.lane + 1} · ${pCode(p)}${p.cpu ? '' : ' · ' + pTag(p)}`); } });
+    });
+    shots.push({ d: 3.6, fov: [44, 40], p0: V3(sx - 9, 3.4, TR.laneZ(3.5) - 1), p1: V3(sx - 7, 2.6, TR.laneZ(3.5)), l0: V3(sx + 8, 0.8, TR.laneZ(3.5)), l1: V3(sx + 5, 0.8, TR.laneZ(3.5)),
+      on: () => { this.introP = null; TV.hideLower(); TV.table(E.icon, this.name, 'Start list', [{ h: 'LANE', cls: 'num' }], lanes.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
+    Cine.play(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') World.camTo(V3(sx + 9, 1.4, TR.laneZ(6) + 3), V3(sx - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40); });
+  }
+  hostGo() { if (this.dead || this.phase !== 'intro') return; this.ctx.send({ t: 'go', d: 1.1 + this.rnd() * 1.2 }); }
+  replay(done) {
+    if (!this.rec.marks.fin || G.timeScale > 1) return false;
+    const R = this.rec, tf = R.marks.fin, lane = this.firstP ? this.firstP.ath : null;
+    return Replay.play(R, tf - 1.7, tf + 0.7, 0.3, (u) => {
+      const fx = lane ? lane.g.position.x : TR.FIN;
+      if (u < 0.55) return { p: V3(fx + 6 - u * 3, 0.55, TR.R1 - 3.2), l: V3(fx, 1.0, TR.laneZ(3.5)), fov: 34 };
+      return { p: V3(TR.FIN - 1.4, 1.5, TR.R1 - 7), l: V3(Math.min(fx, TR.FIN + 5), 0.9, TR.laneZ(3.5)), fov: 28 };
+    }, done);
+  }
   msg(m) {
-    if (m.t === 'go') { this.beginSeq(m.d); }
+    if (m.t === 'go') { Cine.end(false); TV.clear(); this.beginSeq(m.d); }
     else if (m.t === 'fs' && this.ctx.isHost()) {
       if (this.fsLock || this.phase === 'run' && this.raceT > 0.6) return;
       const p = this.part(m.pid); if (!p || p.r.dq) return;
@@ -146,7 +168,8 @@ class RaceEv {
       const p = this.part(m.pid); if (!p) return;
       if (m.dq) { p.r.dq = true; p.r.st = 'dq'; } else p.r.warned = true;
       this.phase = 'fs'; Audio2.gun(); setTimeout(() => Audio2.gun(), 180);
-      this.ctx.hud.big(m.dq ? '🟥 DISQUALIFIED' : '🟨 FALSE START', esc(p.name) + (m.dq ? ' false-started twice and is out!' : ' gets a warning. Next one is out!'), 2600);
+      this.ctx.hud.big('', esc(p.name) + (m.dq ? ' false-started twice and is out!' : ' gets a warning. Next one is out!'), 2600);
+      TV.pop(m.dq ? 'DISQUALIFIED' : 'FALSE START', 'red', 2400);
       World.excite(0.45); Audio2.ooh();
       setTimeout(() => { if (this.dead) return; this.fsLock = false; this.resetRunners(); this.beginSeq(m.d); }, 2800);
     }
@@ -167,7 +190,7 @@ class RaceEv {
   beginSeq(delay) {
     this.phase = 'marks'; this.seqT = 0; this.gunAt = 2.6 + delay; this.raceT = 0; this.photoTaken = false;
     this.parts.forEach(p => { if (!p.r.dq) p.r.st = 'marks'; if (p.brain) { p.brain.fs = this.rnd() < 0.03 * (1 - p.skill); p.brain.react = 0.12 + this.rnd() * 0.12 * (1.4 - p.skill); } });
-    this.ctx.hud.big('ON YOUR MARKS', '', 1800); Audio2.say('On your marks');
+    this.ctx.hud.big('', 'Tap your key in rhythm. Keep the needle in the green!', 2400); TV.pop('ON YOUR MARKS', 'small', 1700); Audio2.say('On your marks');
     World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
     World.excite(0.12); this.ctx.hud.clock('0.00');
   }
@@ -177,7 +200,7 @@ class RaceEv {
     if (this.phase === 'set') { if (this.ctx.isOwner(p)) { this.ctx.send({ t: 'fs', pid: p.id }); } return; }
     if (this.phase !== 'run' || r.st === 'done' || r.st === 'dq') return;
     if (kind === 'tap') {
-      if (r.react === null) { r.react = this.raceT; if (r.react < 0.1) { r.react = null; this.ctx.send({ t: 'fs', pid: p.id }); return; } r.st = 'run'; if (p.brain) p.brain.next = this.raceT + 0.16; }
+      if (r.react === null) { r.react = this.raceT; if (r.react < 0.1) { r.react = null; this.ctx.send({ t: 'fs', pid: p.id }); return; } r.st = 'run'; if (p.brain) p.brain.next = this.raceT + 0.16; if (this.ctx.isLocalHuman(p) && r.react < 0.17) TV.pop('GREAT START!', 'green small', 1100); }
       rhyTap(r, this.raceT);
       if (this.ctx.isLocalHuman(p)) Audio2.tap();
     } else if (kind === 'act' && this.hurdles && r.react !== null && r.air < 0 && r.x > 1) { r.air = 0; r.tox = r.x; }
@@ -186,15 +209,15 @@ class RaceEv {
     this.t += dt;
     const ctx = this.ctx;
     if (this.phase === 'intro') {
-      this.parts.forEach(p => { p.ath.blendTo(POSES.ready, dt, 4); p.ath.g.position.y = Math.abs(Math.sin(this.t * 4 + p.lane)) * 0.04; });
+      this.parts.forEach(p => { p.ath.blendTo(p === this.introP ? POSES.cheer : POSES.ready, dt, 4); p.ath.g.position.y = p === this.introP ? 0 : Math.abs(Math.sin(this.t * 4 + p.lane)) * 0.04; });
       return;
     }
     if (this.phase === 'fs') { this.parts.forEach(p => { p.ath.blendTo(p.r.dq ? POSES.sad : POSES.stand, dt, 4); p.ath.g.position.y = 0; }); return; }
     if (this.phase === 'marks' || this.phase === 'set') {
       this.seqT += dt;
-      if (this.phase === 'marks' && this.seqT >= 2.6) { this.phase = 'set'; ctx.hud.big('SET', '', 1200); Audio2.say('Set'); World.camTo(V3(this.startX + 7, 1.0, TR.laneZ(5) + 2), V3(this.startX - 0.6, 0.5, TR.laneZ(3.5)), 0.8, 38); }
+      if (this.phase === 'marks' && this.seqT >= 2.6) { this.phase = 'set'; TV.pop('SET', 'gold', 1100); Audio2.say('Set'); World.camTo(V3(this.startX + 7, 1.0, TR.laneZ(5) + 2), V3(this.startX - 0.6, 0.5, TR.laneZ(3.5)), 0.8, 38); }
       if (this.phase === 'set' && this.seqT >= this.gunAt) {
-        this.phase = 'run'; this.raceT = this.seqT - this.gunAt; Audio2.gun(); ctx.hud.big('GO!', '', 700); World.excite(0.5);
+        this.phase = 'run'; this.raceT = this.seqT - this.gunAt; Audio2.gun(); TV.pop('GO!', 'green', 800); World.whiteFlash(0.25); World.excite(0.5);
         this.parts.forEach(p => { if (p.brain) p.brain.reset(p.brain.react); });
       }
       this.parts.forEach(p => {
@@ -209,6 +232,7 @@ class RaceEv {
     }
     // --- running ---
     this.raceT += dt;
+    this.recT += dt; if (this.recT >= 1 / 60) { this.rec.tick(this.recT); this.recT = 0; }
     ctx.hud.clock(this.raceT.toFixed(2));
     let lead = null, sumX = 0, nH = 0;
     this.parts.forEach(p => {
@@ -233,6 +257,7 @@ class RaceEv {
           if (r.fin === null && r.x >= this.dist) {
             const f = (this.dist - prevX) / Math.max(1e-4, r.x - prevX);
             r.fin = this.raceT - dt + f * dt; r.st = 'done';
+            if (ctx.isLocalHuman(p)) { const first = !this.parts.some(q => q !== p && q.r.fin != null && q.r.fin < r.fin); TV.pop(first ? 'WINNER!' : r.fin.toFixed(2), first ? 'gold' : 'gold small', 1600); }
             ctx.send({ t: 'done', pid: p.id, time: +r.fin.toFixed(3), react: +(r.react || 0).toFixed(3) });
           }
         }
@@ -244,7 +269,7 @@ class RaceEv {
         if (this.hurdles) this.applyHH(p);
       }
       // crossing detection for the photo (uses what this client sees)
-      if (!this.photoTaken && prevX < this.dist && r.x >= this.dist) { this.photoTaken = true; this.photoX = TR.FIN; this.needPhoto = true; World.excite(0.95); Audio2.cheer(1.2); }
+      if (!this.photoTaken && prevX < this.dist && r.x >= this.dist) { this.photoTaken = true; this.rec.mark('fin'); this.firstP = p; World.whiteFlash(0.35); this.photoX = TR.FIN; this.needPhoto = true; World.excite(0.95); Audio2.cheer(1.2); }
       // animate
       ath.g.position.x = this.startX + r.x - 0.2;
       const air = r.air >= 0 ? (r.x - r.tox) / 3.3 : -1;
@@ -259,6 +284,9 @@ class RaceEv {
       if (!lead || r.x > lead.r.x) lead = p;
       if (ctx.isLocalHuman(p)) { sumX += r.x; nH++; }
       const c = this.cards.get(p.id);
+      if (c && r.st === 'run') {
+        if (r.needle >= RHY.G0 && r.needle <= RHY.G1 && r.v > this.vmax * 0.9) { r.lockT = (r.lockT || 0) + dt; if (r.lockT > 1.0 && !r.locked) { r.locked = true; TV.pop('SPEED LOCK', 'gold small', 1200); Audio2.beep(); } } else r.lockT = 0;
+      }
       if (c) {
         c.needle(r.needle);
         c.speed((r.v * 3.6).toFixed(0) + ' km/h');
@@ -269,8 +297,12 @@ class RaceEv {
     if (this.hurdles && this.hDirty) this.drawHurdles();
     // camera: follow the local humans, else the leader
     const fx = nH ? sumX / nH : (lead ? lead.r.x : 0);
-    const cx = this.startX + Math.min(fx, this.dist + 6);
-    World.camTo(V3(cx - 2.5, 2.3, TR.R1 - 7.5), V3(cx + 4.5, 1.0, TR.laneZ(3.5)), 4, 44);
+    const cx = this.startX + Math.min(fx, this.dist + 6), lz = TR.laneZ(3.5);
+    Crew.track(cx - 1, dt);
+    const T = this.raceT, done = lead && lead.r.fin != null;
+    if (T < 1.3) World.camTo(V3(this.startX - 6, 1.3, lz + 0.4), V3(cx + 6, 0.8, lz), 3, 40);
+    else if (!done && lead && T > 4.6 && T < 6.6 && lead.r.x - fx < 4) { const lx = this.startX + lead.r.x; World.camTo(V3(lx + 32, 3.0, lz), V3(lx - 1, 0.9, lz), 5, 16); }
+    else World.camTo(V3(cx - 2.5, 2.3, TR.R1 - 7.5), V3(cx + 4.5, 1.0, lz), 4, 44);
     // side ranking
     if ((this.t * 10 | 0) !== this._sideT) {
       this._sideT = this.t * 10 | 0;
@@ -280,7 +312,7 @@ class RaceEv {
     // host timeout
     if (ctx.isHost() && this.raceT > 32 && !this.ended) this.checkEnd(true);
   }
-  stumbleFx(p) { if (this.ctx.isLocalHuman(p)) { const c = this.cards.get(p.id); c && c.flash(); } Audio2.ooh(); World.excite(0.5); }
+  stumbleFx(p) { if (this.ctx.isLocalHuman(p)) { const c = this.cards.get(p.id); c && c.flash(); TV.pop('STUMBLE!', 'red small', 1000); p.r.locked = false; } Audio2.ooh(); World.excite(0.5); }
   hurdleCheck(p, prevX) {
     const r = p.r;
     HURDLE_POS.forEach((h, i) => {
@@ -355,25 +387,42 @@ class TurnEv {
     if (m.t === 'turn') this.startTurn(m);
     else if (m.t === 'att') {
       const p = this.part(m.pid); if (!p) return;
+      if (p === this.active) { this.attemptDone = true; TV.counter(null); if (m.timeout) TV.pop('TIME OUT', 'red', 1500); }
       if (p.att.length <= m.n) p.att[m.n] = m.val;
       this.recordAtt(p, m);
       this.refreshSide();
-      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, 2300); }
+      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, m.ok && G.timeScale === 1 ? 5400 : 2300); }
     } else this.msg2 && this.msg2(m);
+  }
+  playIntro(site) {
+    const E = EVENTS[this.key], ctx = this.ctx;
+    const shots = [
+      { d: 3.2, fov: [52, 46], cam: u => { const a = site.a0 + u * 0.6; return { p: V3(site.x * 0.4 + Math.cos(a) * 34, 30 - u * 10, site.z * 0.4 + Math.sin(a) * 24), l: V3(site.x, 0, site.z) }; },
+        on: () => { TV.title(E.icon, this.name, eventSub(), 3100); World.excite(0.45); Audio2.cheer(0.5); } },
+      Object.assign({ d: 2.8 }, site.sweep),
+      Object.assign({ d: 3.4 }, site.wide, { on: () => TV.table(E.icon, this.name, site.sub, [{ h: 'BIB', cls: 'num' }], this.parts.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.num || ''], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3400 }) })
+    ];
+    Cine.play(shots, () => { TV.hideBanner(); if (ctx.isHost() && !this.started) { this.started = true; this.hostNext(); } });
+  }
+  tickRec(dt) { this.recT = (this.recT || 0) + dt; if (this.rec && this.recT >= 1 / 60) { this.rec.tick(this.recT); this.recT = 0; } }
+  timeoutHud() {
+    const p = this.active; if (!p || !this.ctx.isLocalHuman(p) || this.attemptDone) { TV.counter(null); return; }
+    const left = 30 - this.tt; TV.counter(left < 10 ? 'Timeout in ' + Math.max(0, Math.ceil(left)) : null);
   }
   startTurn(m) {
     const p = this.part(m.pid); if (!p) return;
+    Cine.end(false); Replay.stop(false); TV.counter(null); this.attemptDone = false;
     this.active = p; this.turnN = m.n; this.tt = 0;
     if (this.card) { this.card.remove(); this.card = null; }
     if (this.ctx.isLocalHuman(p) || p.cpu || true) this.card = new Card(p, this.ctx.isLocalHuman(p) ? this.ctx.keysHint(p, this.actName) : (p.cpu ? 'CPU athlete' : 'Online player'), true);
-    this.ctx.hud.big(esc(p.name), this.turnLabel(m), 1600);
+    TV.lower(pFlag(p), p.name, pCode(p) + ' · ' + this.turnLabel(m) + (p.cpu ? '' : ' · ' + pTag(p)), 2600);
     this.ctx.setSkippable(p.cpu && !Net.online);
     this.beginAttempt(p, m);
     this.refreshSide();
-    if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, val: null, ok: false, timeout: 1 }); }, 45000); }
+    if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, 30000); }
   }
   refreshSide() { this.ctx.hud.side(this.parts.map(p => ({ color: p.color, name: p.name, val: this.sideVal(p), act: p === this.active }))); }
-  dispose() { this.dead = true; clearTimeout(this.toT); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => World.scene.remove(o)); }
+  dispose() { this.dead = true; clearTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => World.scene.remove(o)); }
 }
 
 /* ---------- run-up event shared by long jump and javelin ---------- */
@@ -386,7 +435,12 @@ class RunupEv extends TurnEv {
     this.lineup();
     ctx.hud.title(this.name);
     World.drawScreen(this.name, parts.map(p => [p.name, '']), '3 attempts each - best counts');
-    if (ctx.isHost()) setTimeout(() => this.hostNext(), 1800);
+    World.camTo(V3(this.start - 2, 2.2, this.z + this.camSide * 7), V3(this.start + 5, 1, this.z), 2, 45); World.camSnap();
+    const lx = (this.start + this.line) / 2;
+    this.playIntro({ x: lx, z: this.z, a0: -1.2, sub: '3 attempts · best counts',
+      sweep: { fov: 30, p0: V3(this.line + 4, 0.5, this.z - 2.4), p1: V3(this.line + 1, 0.8, this.z - 1.6), l0: V3(this.line - 6, 0.4, this.z), l1: V3(this.line - 10, 0.6, this.z) },
+      wide: { fov: 40, p0: V3(this.waitX - 6, 2.6, this.waitZ + 5), p1: V3(this.waitX - 4, 2.2, this.waitZ + 4), l0: V3(this.waitX + 2, 1.0, this.waitZ), l1: V3(this.waitX + 2, 1.1, this.waitZ) } });
+    this.extras = [];
   }
   nextTurn() { return this.order.shift() || null; }
   turnLabel(m) { return 'Attempt ' + (m.n + 1) + ' of 3'; }
@@ -396,6 +450,7 @@ class RunupEv extends TurnEv {
   beginAttempt(p, m) {
     this.lineup();
     const s = this.st = { p, ph: 'ready', x: this.start, v: 0, ang: 0, n: 0, fl: null, netX: this.start, netV: 0, netT: 0 };
+    this.rec = new Rec([p.ath], this.extras);
     rhyReset(s);
     p.ath.g.position.set(this.start, 0, this.z); p.ath.face(Math.PI / 2); p.ath.setPose(POSES.ready);
     if (p.brain) { p.brain.reset(1.2); p.brain.angT = this.optAng + (this.rnd() - 0.5) * 18 * (1.2 - p.skill); p.brain.margin = 0.05 + this.rnd() * 0.5 * (1.2 - p.skill); p.brain.holding = false; }
@@ -410,7 +465,7 @@ class RunupEv extends TurnEv {
   }
   input(p, kind, down) {
     const s = this.st; if (!s || s.p !== p || !this.ctx.isOwner(p)) return;
-    if (kind === 'tap' && down && (s.ph === 'ready' || s.ph === 'run')) { if (s.ph === 'ready' && this.tt < 0.6) return; s.ph = 'run'; rhyTap(s, this.tt); if (this.ctx.isLocalHuman(p)) Audio2.tap(); }
+    if (kind === 'tap' && down && (s.ph === 'ready' || s.ph === 'run')) { if (s.ph === 'ready' && this.tt < 0.6 || Cine.active) return; s.ph = 'run'; rhyTap(s, this.tt); if (this.ctx.isLocalHuman(p)) Audio2.tap(); }
     else if (kind === 'act' && s.ph === 'run' && down) { s.ph = 'hold'; s.ang = 0; }
     else if (kind === 'act' && s.ph === 'hold' && !down) this.release(s);
   }
@@ -422,12 +477,15 @@ class RunupEv extends TurnEv {
     this.ctx.send({ t: 'rel', pid: s.p.id, x: +s.x.toFixed(3), v: +s.v.toFixed(3), ang: +s.ang.toFixed(2), d: +d.toFixed(3), meas, foul });
   }
   msg2(m) {
-    if (m.t === 'rel') { const s = this.st; if (!s || s.p.id !== m.pid) return; s.ph = 'air'; s.fl = { x0: m.x, v: m.v, ang: m.ang, d: m.d, meas: m.meas, foul: m.foul, t: 0 }; s.x = m.x; this.onRelease(s); }
+    if (m.t === 'rel') { const s = this.st; if (!s || s.p.id !== m.pid) return; s.ph = 'air'; s.fl = { x0: m.x, v: m.v, ang: m.ang, d: m.d, meas: m.meas, foul: m.foul, t: 0 }; s.x = m.x; this.rec.mark('rel'); this.onRelease(s);
+      if (Math.abs(m.ang - this.optAng) <= 3 && !m.foul && this.ctx.isLocalHuman(s.p)) TV.pop('PERFECT ANGLE!', 'green small', 1200); }
   }
   update(dt) {
     this.t += dt; this.tt += dt;
     const s = this.st; if (!s) return;
     const p = s.p, ath = p.ath, owned = this.ctx.isOwner(p);
+    if (s.ph !== 'ready') this.tickRec(dt);
+    this.timeoutHud();
     // idle others
     this.parts.forEach(q => { if (q !== p) q.ath.blendTo(q.lastOk === false ? POSES.sad : POSES.ready, dt, 3); });
     if (owned && (s.ph === 'ready' || s.ph === 'run' || s.ph === 'hold')) {
@@ -453,7 +511,9 @@ class RunupEv extends TurnEv {
       ath.g.position.x = s.x; ath.g.position.y = 0;
       if (s.ph === 'hold' && this.holdPose) { ath.run(dt, s.v, 0); ath.blendTo(this.holdPose, dt, 8); } else ath.run(dt, Math.max(s.v, 0.5), clamp(1 - (s.x - this.start) / 25, 0, 1) * 0.4);
       this.carry && this.carry(s, dt);
-      World.camTo(V3(s.x - 3, 2.4, this.z + this.camSide * 8), V3(s.x + 5, 1, this.z), 4, 45);
+      const left = this.line - s.x;
+      if (left > 7 && s.ph === 'run') World.camTo(V3(s.x - 5.2, 1.9, this.z + this.camSide * 1.6), V3(s.x + 7, 1.1, this.z), 4.5, 50);
+      else World.camTo(V3(s.x - 3, 2.4, this.z + this.camSide * 8), V3(s.x + 5, 1, this.z), 3.5, 45);
     } else this.flight(s, dt);
     // HUD
     if (this.card) {
@@ -470,8 +530,11 @@ class RunupEv extends TurnEv {
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || !(s.ph === 'run' || s.ph === 'hold' || s.ph === 'ready')) return {}; return { [s.p.id]: [+s.x.toFixed(2), +s.v.toFixed(2), s.ph === 'hold' ? 2 : 1, +s.ang.toFixed(1), +(s.needle || 0).toFixed(2)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p)) return; s.netX = a[0]; s.netV = a[1]; s.netT = performance.now() / 1000; if (s.ph === 'ready' || s.ph === 'run' || s.ph === 'hold') s.ph = a[2] === 2 ? 'hold' : 'run'; s.ang = a[3]; s.needle = a[4]; }
   finishAttempt(s, txt, good) {
-    const p = s.p; p.lastOk = good;
-    this.ctx.hud.big(txt, good ? '' : '', 2000);
+    const p = s.p; p.lastOk = good; this.rec.mark('land');
+    const lead = good && !this.parts.some(q => q.best != null && q.best >= s.fl.meas);
+    TV.pop(good ? txt : 'FOUL', good ? 'gold' : 'red', 1700);
+    if (good && lead) setTimeout(() => { if (!this.dead && this.st === s) TV.pop('NEW LEADER', 'green small', 1200); }, 700);
+    if (good && (lead || this.ctx.isLocalHuman(p))) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayAtt(s); }, 1100);
     if (good) { World.excite(0.75); Audio2.cheer(); } else { Audio2.ooh(); World.excite(0.35); }
     if (this.ctx.isOwner(p)) setTimeout(() => { if (!this.dead) this.ctx.send({ t: 'att', pid: p.id, n: this.turnN, val: s.fl.meas, ok: !s.fl.foul }); }, 1500);
   }
@@ -480,7 +543,7 @@ class RunupEv extends TurnEv {
 class LongJumpEv extends RunupEv {
   constructor(parts, seed, ctx) {
     const L = SITES.lj;
-    super(parts, seed, ctx, { name: 'LONG JUMP', start: L.start, line: L.board, z: L.z, vmax: 11.0, optAng: 22, angRate: 55, angMax: 70, k: 0.72, base: 0, overrun: 0.35, camSide: -1, actName: 'JUMP (hold, release)', waitX: L.start - 6, waitZ: L.z + 3.5, waitFace: Math.PI / 2 });
+    super(parts, seed, ctx, { key: 'longjump', name: 'LONG JUMP', start: L.start, line: L.board, z: L.z, vmax: 11.0, optAng: 22, angRate: 55, angMax: 70, k: 0.72, base: 0, overrun: 0.35, camSide: -1, actName: 'JUMP (hold, release)', waitX: L.start - 6, waitZ: L.z + 3.5, waitFace: Math.PI / 2 });
     this.marks = [];
   }
   onRelease(s) { Audio2.whoosh(); }
@@ -508,14 +571,18 @@ class LongJumpEv extends RunupEv {
     }
     if (this.card) this.card.status(f.landed ? (f.foul ? 'Foul - over the board' : `<b>${f.meas.toFixed(2)} m</b>  (angle ${f.ang.toFixed(0)}°)`) : 'Flying…');
   }
+  replayAtt(s) {
+    const R = this.rec, t0 = R.marks.rel, a = s.p.ath;
+    Replay.play(R, t0 - 0.9, R.marks.land + 0.25, 0.4, u => ({ p: V3(a.g.position.x - 2.5 + u * 2, 1.1, this.z - 7), l: V3(a.g.position.x + 0.8, a.g.position.y + 0.8, this.z), fov: 40 }), null);
+  }
   dispose() { super.dispose(); }
 }
 
 class JavelinEv extends RunupEv {
   constructor(parts, seed, ctx) {
     const J = SITES.jav;
-    super(parts, seed, ctx, { name: 'JAVELIN', start: J.start, line: J.line, z: J.z, vmax: 8.6, optAng: 36, angRate: 48, angMax: 75, k: 0.93, base: 0, overrun: 1.5, camSide: -1, actName: 'THROW (hold, release)', waitX: J.start - 5, waitZ: J.z + 4, waitFace: Math.PI / 2 });
-    this.jav = makeJavelin(); World.scene.add(this.jav); this.objs.push(this.jav);
+    super(parts, seed, ctx, { key: 'javelin', name: 'JAVELIN', start: J.start, line: J.line, z: J.z, vmax: 8.6, optAng: 36, angRate: 48, angMax: 75, k: 0.93, base: 0, overrun: 1.5, camSide: -1, actName: 'THROW (hold, release)', waitX: J.start - 5, waitZ: J.z + 4, waitFace: Math.PI / 2 });
+    this.jav = makeJavelin(); World.scene.add(this.jav); this.objs.push(this.jav); this.extras.push(this.jav);
     this.holdPose = POSES.javDraw;
     this.v1 = new THREE.Vector3();
   }
@@ -561,6 +628,12 @@ class JavelinEv extends RunupEv {
     } else { f.lt += dt; World.camTo(V3(this.jav.position.x - 3, 3, this.z - 7), V3(this.jav.position.x, 0.5, this.z), 2, 45); }
     if (this.card) this.card.status(f.landed ? (f.foul ? (f.flatFoul ? 'Too flat - the tip must land first' : 'Foul - over the line') : `<b>${f.meas.toFixed(2)} m</b> (angle ${f.ang.toFixed(0)}°)`) : 'In flight…');
   }
+  replayAtt(s) {
+    const R = this.rec, t0 = R.marks.rel, a = s.p.ath, J = this.jav;
+    Replay.play(R, t0 - 1.0, t0 + 1.4, 0.4, u => u < 0.45
+      ? { p: V3(a.g.position.x + 2.2, 1.6, this.z - 3.2), l: V3(a.g.position.x, 1.5, this.z), fov: 38 }
+      : { p: V3(J.position.x - 3.5, J.position.y + 0.8, this.z - 3), l: V3(J.position.x + 1, J.position.y, this.z), fov: 40 }, null);
+  }
 }
 
 /* ============================================================
@@ -572,15 +645,18 @@ const WL_CODES = ['ready', 'pull', 'catch', 'stand', 'jerk', 'hold', 'good', 'fa
 class LiftEv extends TurnEv {
   constructor(parts, seed, ctx) {
     super(parts, seed, ctx);
-    this.name = 'WEIGHTLIFTING'; this.actName = 'TIMING';
+    this.name = 'WEIGHTLIFTING'; this.actName = 'TIMING'; this.key = 'lifting';
     this.round = 0; this.queue = []; this.misses = new Map(); parts.forEach(p => { this.misses.set(p.id, 0); p.lastOk = null; });
     this.objs = []; this.bar = null; this.barKg = 0; this.v1 = new THREE.Vector3(); this.v2 = new THREE.Vector3();
     this.W = SITES.wl; this.floorY = 0.66;
     this.lineup();
     ctx.hud.title(this.name);
     World.drawScreen('WEIGHTLIFTING', parts.map(p => [p.name, '']), 'Clean & jerk - the bar gets heavier!');
-    if (ctx.isHost()) setTimeout(() => this.hostNext(), 1600);
-    World.camTo(V3(this.W.x + 2, 2.6, this.W.z - 7.5), V3(this.W.x, 1.4, this.W.z), 1.5, 42);
+    World.camTo(V3(this.W.x + 2, 2.6, this.W.z - 7.5), V3(this.W.x, 1.4, this.W.z), 1.5, 42); World.camSnap();
+    const W = this.W;
+    this.playIntro({ x: W.x, z: W.z, a0: -2.0, sub: 'Clean & jerk · 2 misses and out',
+      sweep: { fov: 32, p0: V3(W.x - 4, 0.9, W.z - 3), p1: V3(W.x + 3, 1.1, W.z - 3.4), l0: V3(W.x, 1.0, W.z), l1: V3(W.x, 1.2, W.z) },
+      wide: { fov: 40, p0: V3(W.x + 2, 2.6, W.z - 8), p1: V3(W.x + 3, 2.2, W.z - 7), l0: V3(W.x + 4, 1.0, W.z - 1), l1: V3(W.x + 4, 1.1, W.z - 1) } });
   }
   nextTurn() {
     if (!this.queue.length) {
@@ -609,6 +685,7 @@ class LiftEv extends TurnEv {
     const d = clamp((m.kg - 100) / 120, 0, 1.3);
     this.st = { p, kg: m.kg, d, ph: 'ready', P: 0, P2: 0, m: 0, b: 0, bv: 0, holdT: 0, phT: 0, win: 0.62, ww: 0.24 - 0.11 * Math.min(d, 1.2), sweep: 1.15 - 0.4 * Math.min(d, 1.2), barV: 0, dropped: false, ok: null };
     p.ath.g.position.set(this.W.x, this.floorY, this.W.z + 1.4); p.ath.face(Math.PI); p.ath.setPose(POSES.stand);
+    this.rec = new Rec([p.ath], [this.bar]);
     World.judgeLights.forEach(l => l.material.color.setHex(0x222222));
     if (p.brain) { p.brain.reset(1.6); }
     World.camTo(V3(this.W.x + 1.6, 1.9, this.W.z - 5.2), V3(this.W.x, 1.3, this.W.z), 1.5, 42);
@@ -625,6 +702,7 @@ class LiftEv extends TurnEv {
     } else if (kind === 'act') {
       if (s.ph === 'catch' || s.ph === 'jerk') {
         const hit = Math.abs(s.m - s.win) <= s.ww / 2;
+        if (hit && this.ctx.isLocalHuman(p)) TV.pop(Math.abs(s.m - s.win) <= s.ww / 5 ? 'PERFECT!' : 'GOOD!', 'green small', 900);
         if (hit) { if (s.ph === 'catch') { this.setPh(s, 'stand'); s.P2 = 0; Audio2.thud(); } else { this.setPh(s, 'hold'); s.b = (this.rnd() - 0.5) * 0.2; s.bv = (this.rnd() - 0.5) * 0.6; Audio2.thud(); } }
         else this.fail(s, s.ph === 'catch' ? 'Missed the catch' : 'Missed the jerk');
       } else if (s.ph === 'hold') s.bv += 0.75;
@@ -636,7 +714,7 @@ class LiftEv extends TurnEv {
     const s = this.st; this.parts.forEach(q => { if (!s || q !== s.p) q.ath.blendTo(q.lastOk === false ? POSES.sad : POSES.ready, dt, 3); });
     if (!s) return;
     const p = s.p, ath = p.ath, owned = this.ctx.isOwner(p);
-    s.phT += dt;
+    s.phT += dt; if (s.ph !== 'ready') this.tickRec(dt); this.timeoutHud();
     if (owned) {
       // CPU decisions
       if (p.brain) {
@@ -661,8 +739,10 @@ class LiftEv extends TurnEv {
     // phase-entry effects (all clients)
     if (s.ph !== s.lastPh) {
       const prev = s.lastPh; s.lastPh = s.ph;
-      if (s.ph === 'good') { World.judgeLights.forEach(l => l.material.color.setHex(0xffffff)); this.ctx.hud.big('GOOD LIFT!', s.kg + ' kg', 2200); World.excite(0.95); Audio2.cheer(1.3); p.lastOk = true; s.dropAt = 1.1; }
-      if (s.ph === 'fail') { World.judgeLights.forEach(l => l.material.color.setHex(0xe02020)); this.ctx.hud.big('NO LIFT', s.why || '', 2200); Audio2.fail(); World.excite(0.3); Audio2.ooh(); p.lastOk = false; this.dropBar(s); }
+      if (s.ph === 'jerk') this.rec.mark('jerk');
+      if (s.ph === 'good') { World.judgeLights.forEach(l => l.material.color.setHex(0xffffff)); TV.pop('GOOD LIFT!', 'gold', 1800); this.ctx.hud.big('', s.kg + ' kg', 2200);
+        if (this.ctx.isLocalHuman(p) || s.kg >= Math.max(0, ...this.parts.map(q => q.best || 0))) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayLift(s); }, 1500); World.excite(0.95); Audio2.cheer(1.3); p.lastOk = true; s.dropAt = 1.1; }
+      if (s.ph === 'fail') { World.judgeLights.forEach(l => l.material.color.setHex(0xe02020)); TV.pop('NO LIFT', 'red', 1700); this.ctx.hud.big('', s.why || '', 2200); Audio2.fail(); World.excite(0.3); Audio2.ooh(); p.lastOk = false; this.dropBar(s); }
       if (s.ph === 'stand' && prev === 'catch') World.excite(0.45);
       if (s.ph === 'hold') World.excite(0.6);
     }
@@ -712,6 +792,10 @@ class LiftEv extends TurnEv {
     }
   }
   dropBar(s) { if (s.dropped) return; s.dropped = true; s.barV = 0.5; }
+  replayLift(s) {
+    const R = this.rec, W = this.W; if (R.marks.jerk == null) return;
+    Replay.play(R, R.marks.jerk - 0.2, R.marks.jerk + 2.4, 0.5, u => { const a = -0.9 + u * 1.5; return { p: V3(W.x + Math.sin(a) * 3.4, 0.7 + u * 0.6, W.z - Math.cos(a) * 3.4), l: V3(W.x, 1.7, W.z), fov: 40 }; }, null);
+  }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p)) return {}; return { [s.p.id]: [WL_CODES.indexOf(s.ph), +s.P.toFixed(3), +s.P2.toFixed(3), +s.m.toFixed(3), +s.b.toFixed(3), +s.holdT.toFixed(2), s.why || ''] }; }
   applyState(id, a) {
     const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p)) return;

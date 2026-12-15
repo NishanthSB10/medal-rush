@@ -88,7 +88,7 @@ function hostStartSession(program) {
 }
 function onSess(m) {
   endEvent(); G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
-  G.sess = { parts: m.parts, program: m.program, idx: -1, pts: {}, results: [] };
+  G.sess = { parts: m.parts, program: m.program, idx: -1, pts: {}, results: [], medals: {} };
   m.parts.forEach(s => { G.sess.pts[s.id] = 0; G.athletes.set(s.id, buildAthlete(s)); });
   menuDecor(false);
 }
@@ -104,7 +104,7 @@ function onEv(m) {
   const n = G.sess.program.length; HUD.title(EVENTS[key].name.toUpperCase() + (n > 1 ? `  ·  EVENT ${m.i + 1}/${n}` : ''));
   World.excite(0.4);
 }
-function endEvent() { if (G.ev) { G.ev.dispose(); G.ev = null; } $('skipBtn').classList.add('hidden'); G.timeScale = 1; }
+function endEvent() { Cine.end(false); Replay.stop(false); TV.clear(); if (G.ev) { G.ev.dispose(); G.ev = null; } $('skipBtn').classList.add('hidden'); G.timeScale = 1; }
 
 /* ---------------- results, podium, leaderboards ---------------- */
 function onRes(m) {
@@ -112,7 +112,8 @@ function onRes(m) {
   const key = m.ev, E = EVENTS[key];
   const photo = G.ev.photoInfo ? G.ev.photoInfo() : null;
   G.sess.results.push(m);
-  m.rows.forEach(r => { G.sess.pts[r.pid] = (G.sess.pts[r.pid] || 0) + (r.pts || 0); });
+  m.rows.forEach(r => { G.sess.pts[r.pid] = (G.sess.pts[r.pid] || 0) + (r.pts || 0); const md = G.sess.medals[r.pid] || (G.sess.medals[r.pid] = [0, 0, 0]); if (r.rank && r.rank <= 3) md[r.rank - 1]++; });
+  const evParts = G.ev.parts || [];
   const spec = id => G.sess.parts.find(p => p.id === id) || { name: '?', color: 0x888888 };
   // leaderboards: each device stores its own humans' marks
   const lb = store.get('mr_lb_v1', {}); const list = lb[key] || [];
@@ -145,7 +146,30 @@ function onRes(m) {
   $('resNext').textContent = last ? (G.sess.program.length > 1 ? 'Final ceremony ▶' : 'Back to menu ▶') : 'Next event ▶';
   $('resNext').classList.toggle('hidden', !Net.host); $('resWait').textContent = Net.host ? '' : 'Waiting for the host…';
   World.drawScreen(E.name.toUpperCase(), m.rows.slice(0, 8).map(r => [(r.rank || '-') + '. ' + spec(r.pid).name, r.val != null ? E.fmt(r.val) : r.note, r.rank === 1 ? '#ffd34d' : '#fff']), 'Results');
-  setTimeout(() => { if (G.ev) { G.ev.dispose(); G.ev = null; } HUD.clear(); show('results'); ceremony(m.rows.filter(r => r.rank && r.rank <= 3).map(r => r.pid)); }, 600);
+  const tv = () => tvResults(m, E, key, evParts, tags, fmtV);
+  const go = () => { if (G.ev) { G.ev.dispose(); G.ev = null; } HUD.clear(); show('results'); tv(); ceremony(m.rows.filter(r => r.rank && r.rank <= 3).map(r => r.pid)); };
+  const ev = G.ev;
+  setTimeout(() => { if (G.ev !== ev) return; if (G.ev.replay && G.ev.replay(go)) return; go(); }, 600);
+}
+function tvResults(m, E, key, evParts, tags, fmtV) {
+  clearInterval(G.tvCycle);
+  const spec = id => G.sess.parts.find(p => p.id === id) || { name: '?' };
+  const pp = id => evParts.find(p => p.id === id) || {};
+  let cols, cells;
+  if (key === 'sprint' || key === 'hurdles') { cols = [{ h: 'REACT', cls: 'num', w: 60 }, { h: 'TIME', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.react != null ? r.react.toFixed(3) : '', r.val != null ? fmtV(r).replace(' s', '') : r.note, r.pts || 0]; }
+  else if (key === 'lifting') { cols = [{ h: 'MISSES', cls: 'num', w: 60 }, { h: 'BEST', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.att || '', r.val != null ? r.val + ' kg' : r.note, r.pts || 0]; }
+  else { cols = [{ h: '1', cls: 'num', w: 54 }, { h: '2', cls: 'num', w: 54 }, { h: '3', cls: 'num', w: 54 }, { h: 'BEST', cls: 'tot', w: 64 }, { h: 'PTS', cls: 'num', w: 36 }]; cells = r => { const a = pp(r.pid).att || []; return [0, 1, 2].map(i => a[i] == null ? (i < a.length ? 'X' : '-') : a[i].toFixed(2)).concat([r.val != null ? r.val.toFixed(2) : r.note, r.pts || 0]); }; }
+  const resRows = m.rows.map(r => { const s = spec(r.pid); return { rank: r.rank && r.rank <= 3 ? `<span class="md m${r.rank}">${r.rank}</span>` : (r.rank || '-'), name: s.name, flag: pFlag(s), code: pCode(s), cells: cells(r), me: s.owner === Net.myId && !s.cpu, tags: pTags(s).concat(tags[r.pid] ? [tags[r.pid]] : []) }; });
+  const showRes = () => TV.table(E.icon, E.name, 'Results', cols, resRows);
+  showRes();
+  if (G.sess.program.length > 1) { let k = 0; G.tvCycle = setInterval(() => { if (G.screen !== 'results') { clearInterval(G.tvCycle); return; } (k++ % 2 ? showRes : tvTally)(); }, 7000); }
+}
+function tvTally(final) {
+  const st = G.sess.parts.slice().sort((a, b) => { const A = G.sess.medals[a.id] || [0, 0, 0], B = G.sess.medals[b.id] || [0, 0, 0]; return (B[0] - A[0]) || (B[1] - A[1]) || (B[2] - A[2]) || (G.sess.pts[b.id] - G.sess.pts[a.id]); });
+  const md = n => `<span class="md m${n}" style="width:14px;height:14px"></span>`;
+  TV.table('🏅', final ? 'Final Medal Tally' : 'Medal Tally', `After ${G.sess.idx + 1} of ${G.sess.program.length} events`,
+    [{ h: md(1), cls: 'num', w: 34 }, { h: md(2), cls: 'num', w: 34 }, { h: md(3), cls: 'num', w: 34 }, { h: 'PTS', cls: 'tot', w: 48 }],
+    st.map((s, i) => { const M = G.sess.medals[s.id] || [0, 0, 0]; return { rank: i + 1, name: s.name, flag: pFlag(s), code: pCode(s), cells: [M[0], M[1], M[2], G.sess.pts[s.id] || 0], me: s.owner === Net.myId && !s.cpu, tags: pTags(s) }; }));
 }
 function standings() { return G.sess.parts.slice().sort((a, b) => G.sess.pts[b.id] - G.sess.pts[a.id]); }
 function medalMesh(rank) {
@@ -166,8 +190,15 @@ function ceremony(top) {
     a.g.visible = true; a.g.position.set(P.x + xs[i], hs[i], P.z); a.face(Math.PI); a.g.rotation.z = 0; a.spine.rotation.z = 0; a.setPose(POSES.stand);
     a.spine.add(medalMesh(i + 1));
   });
-  World.camTo(V3(P.x - 3, 2.2, P.z - 8), V3(P.x, 1.4, P.z), 1.5, 40); World.camSnap(); World.rig.cpos.set(P.x - 10, 5, P.z - 16);
-  World.conf.burst(P.x, 6, P.z, 4); World.excite(1); Audio2.fanfare(); Audio2.cheer(1.5);
+  World.camTo(V3(P.x - 3, 2.2, P.z - 8), V3(P.x, 1.4, P.z), 1.5, 40); World.camSnap();
+  World.excite(1); Audio2.fanfare(); Audio2.cheer(1.5);
+  const names = ['GOLD', 'SILVER', 'BRONZE'], shots = [
+    { d: 3.0, fov: [50, 40], p0: V3(P.x + 10, 12, P.z - 22), p1: V3(P.x + 2, 3.2, P.z - 9), l0: V3(P.x, 0.5, P.z), l1: V3(P.x, 1.4, P.z) }];
+  [2, 1, 0].forEach(i => { const pid = top[i], a = G.athletes.get(pid), s = G.sess.parts.find(q => q.id === pid); if (!a || !s) return;
+    shots.push({ d: 1.9, fov: 26, p0: V3(P.x + xs[i] + 0.6, hs[i] + 1.3, P.z - 3.4), p1: V3(P.x + xs[i] + 0.3, hs[i] + 1.4, P.z - 2.9), l0: V3(P.x + xs[i], hs[i] + 1.35, P.z), l1: V3(P.x + xs[i], hs[i] + 1.4, P.z),
+      on: () => { TV.lower(pFlag(s), s.name, names[i] + ' MEDAL · ' + pCode(s)); if (i === 0) { World.conf.burst(P.x, 6, P.z, 4); World.whiteFlash(0.3); } } }); });
+  G.cer.cine = true;
+  Cine.play(shots, () => { G.cer && (G.cer.cine = false); TV.hideLower(); });
 }
 function onFinal() {
   const st = standings();
@@ -178,7 +209,7 @@ function onFinal() {
   $('resNext').textContent = 'Back to menu ▶'; $('resNext').classList.toggle('hidden', !Net.host);
   G.sess.final = true;
   World.drawScreen('CHAMPIONS', st.slice(0, 8).map((s, i) => [(i + 1) + '. ' + s.name, G.sess.pts[s.id] + ' pts', i === 0 ? '#ffd34d' : '#fff']), 'Medal Rush Games');
-  show('results'); ceremony(st.slice(0, 3).map(s => s.id)); World.mexicanWave(12);
+  clearInterval(G.tvCycle); show('results'); tvTally(true); ceremony(st.slice(0, 3).map(s => s.id)); World.mexicanWave(12);
 }
 function hostContinue() {
   if (!Net.host || !G.sess) return;
@@ -188,7 +219,7 @@ function hostContinue() {
   else Net.send({ t: 'menu' });
 }
 function backToMenu() {
-  endEvent(); G.sess = null; G.cer = null; World.conf.stop();
+  endEvent(); clearInterval(G.tvCycle); G.sess = null; G.cer = null; World.conf.stop();
   G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
   menuDecor(true);
   if (Net.online) { show('lobby'); renderLobby(); } else { show('menu'); renderMenu(); }
@@ -343,16 +374,18 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape' && G.ev && !$('skipBtn').classList.contains('hidden')) { G.timeScale = 6; return; }
   if (e.code === 'Enter' && G.screen === 'results' && Net.host) { hostContinue(); return; }
   if (e.repeat) { if (G.ev && /Key|Arrow|Space/.test(e.code)) e.preventDefault(); return; }
+  if (Cine.skip() || Replay.skip()) { e.preventDefault(); return; }
   if (route(e.code, true, e)) e.preventDefault();
 });
 addEventListener('keyup', e => { if (e.target && e.target.tagName === 'INPUT') return; if (route(e.code, false, e)) e.preventDefault(); });
 function touchVis() { const coarse = matchMedia('(pointer:coarse)').matches; $('touch').classList.toggle('hidden', !(coarse && G.screen === 'hud' && localParts().length)); }
 function touchBtn(el, kind) {
-  const go = down => ev => { ev.preventDefault(); Audio2.init(); const p = localParts()[0]; if (p && G.ev) { if (kind === 'tap') { if (down) G.ev.input(p, 'tap', true); } else G.ev.input(p, 'act', down); } };
+  const go = down => ev => { ev.preventDefault(); Audio2.init(); if (down && (Cine.skip() || Replay.skip())) return; const p = localParts()[0]; if (p && G.ev) { if (kind === 'tap') { if (down) G.ev.input(p, 'tap', true); } else G.ev.input(p, 'act', down); } };
   el.addEventListener('touchstart', go(true), { passive: false }); el.addEventListener('touchend', go(false), { passive: false });
   el.addEventListener('mousedown', go(true)); el.addEventListener('mouseup', go(false));
 }
 touchBtn($('tTap'), 'tap'); touchBtn($('tAct'), 'act');
+$('c').addEventListener('pointerdown', () => { Cine.skip() || Replay.skip(); });
 
 /* ---------------- menu wiring ---------------- */
 $('addP').onclick = () => { if (G.locals.length >= 4) return; const used = G.locals.map(l => l.color); G.locals.push({ name: 'Player ' + (G.locals.length + 1), color: COLORS.find(c => !used.includes(c)) }); store.set('mr_locals', G.locals); renderMenu(); };
@@ -409,14 +442,18 @@ function frame(now) {
   const t = World.time;
   const sdt = dt * G.timeScale;
   // event may need a few sub-steps when fast-forwarding
-  if (G.ev) { const n = G.timeScale > 1 ? 6 : 1; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
+  if (Replay.active) Replay.update(dt);
+  else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
+  Cine.update(dt); Crew.update(dt, t);
   if (G.timeScale > 1 && G.ev && G.ev.active && !G.ev.active.cpu) G.timeScale = 1;
   if (decor.on) updateDecor(dt, t);
   if (G.cer) {
     G.cer.t += dt; const P = SITES.pod;
     G.cer.top.forEach((pid, i) => { const a = G.athletes.get(pid); if (a) { a.blendTo(i === 0 || Math.sin(G.cer.t * 2 + i) > 0 ? POSES.cheer : POSES.stand, dt, 3); } });
+    if (G.cer.t < 0.1 && !G.cer.cine) World.conf.burst(P.x, 6, P.z, 4);
     const ang = Math.sin(G.cer.t * 0.25) * 0.5;
     World.camTo(V3(P.x - 1.6 + Math.sin(ang) * 10, 2.0, P.z - Math.cos(ang) * 10), V3(P.x - 1.6, 1.25, P.z), 1.2, 40);
+    if (G.screen === 'results' && $('resNext').classList.contains('hidden') === false && !G.cer.cine && G.cer.t > 1) $('resNext').classList.add('pulse');
     if (G.cer.t > 6 && Math.random() < dt * 0.15) World.conf.burst(P.x, 7, P.z, 4);
     if (G.screen !== 'results') G.cer = null;
   }

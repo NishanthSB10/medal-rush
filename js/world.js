@@ -7,7 +7,7 @@ const TR = { R1: 36.5, LW: 1.22, NL: 8, L: 42.195 };
 TR.ROUT = TR.R1 + TR.LW * TR.NL;
 TR.laneZ = i => TR.R1 + (i + 0.5) * TR.LW;
 TR.FIN = TR.L;                      // finish line x (end of home straight)
-const BOWL = { Ls: 56, R: 52, rows: 22, dr: 0.86, dh: 0.44, h0: 1.5 };
+const BOWL = { Ls: 56, R: 52, rows: 30, dr: 0.86, dh: 0.44, h0: 1.5 };
 const SITES = {
   lj: { z: -24, board: 12.0, start: -40, pitA: 12.6, pitB: 21.6 },       // long jump
   jav: { z: 0, line: -46, start: -78 },                                   // javelin
@@ -107,9 +107,9 @@ const World = (() => {
   const SUN = new THREE.Vector3(-0.42, 0.5, -0.76).normalize();
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { sunDir: { value: SUN } },
+    uniforms: { sunDir: { value: SUN }, uLin: { value: 0 } },
     vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);} `,
-    fragmentShader: `varying vec3 vD; uniform vec3 sunDir;
+    fragmentShader: `varying vec3 vD; uniform vec3 sunDir; uniform float uLin;
       float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
       void main(){ vec3 d=normalize(vD); float y=d.y;
@@ -121,7 +121,7 @@ const World = (() => {
         vec2 cp=d.xz/max(y+0.12,0.08)*2.0; float cl=n2(cp)*0.6+n2(cp*2.3)*0.3+n2(cp*5.1)*0.1;
         cl=smoothstep(0.55,0.85,cl)*smoothstep(0.02,0.25,y)*0.75;
         c=mix(c,mix(vec3(1.0,0.93,0.85),vec3(1.0,0.8,0.6),pow(s,3.0)),cl);
-        gl_FragColor=vec4(c,1.0); }`
+        gl_FragColor=vec4(mix(c,pow(c,vec3(2.2))*1.25,uLin),1.0); }`
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 32, 16), skyMat);
   sky.frustumCulled = false; scene.add(sky);
@@ -161,7 +161,7 @@ const World = (() => {
   const grassMat = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.7 });
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xf6f6f2, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x9b958c, roughness: 0.95 });
+  const concrete = new THREE.MeshStandardMaterial({ color: 0x55534f, roughness: 0.95 });
 
   /* ---------- ground ---------- */
   const apronTex = ctex(256, 256, (g, w, h) => { g.fillStyle = '#2f5d2a'; g.fillRect(0, 0, w, h); noise(g, w, h, 8000, ['#244a20', '#3b6e33'], 0.4, 2); }, 60, 60);
@@ -308,7 +308,7 @@ const World = (() => {
     const cA = new THREE.Color(0x1f4f9c), cB = new THREE.Color(0x2e6cc4), cC = new THREE.Color(0xd8dde6);
     for (let r = 0; r < B.rows; r++) {
       const D = B.R + r * B.dr, h = B.h0 + r * B.dh;
-      treads.push(stripGeo(SB, D, h, D + B.dr, h, 0.1, 'up', (i, acc) => (acc % 17 < 1.3 ? cC : (r < 11 ? cA : cB))));
+      treads.push(stripGeo(SB, D, h, D + B.dr, h, 0.1, 'up', (i, acc) => (acc % 17 < 1.3 ? cC : (r < 15 ? cA : cB))));
       risers.push(stripGeo(SB, D, h - B.dh, D, h, 0.1, 'in', () => new THREE.Color(0x8d8880)));
     }
     const sm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
@@ -326,7 +326,7 @@ const World = (() => {
     // back wall + roof
     const back = new THREE.Mesh(stripGeo(SB, topD, topH - 0.5, topD, topH + 9, 0.05, 'in'), concrete); scene.add(back);
     const roofG = stripGeo(SB, topD + 0.5, topH + 9, topD - 17, topH + 7.4, 0.05, 'up');
-    const roof = new THREE.Mesh(roofG, new THREE.MeshStandardMaterial({ color: 0xe8e8ea, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide })); scene.add(roof);
+    const roof = new THREE.Mesh(roofG, new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide })); scene.add(roof);
     // roof-edge lights
     const lg = new THREE.BoxGeometry(1.4, 0.5, 0.5); const lm = new THREE.MeshBasicMaterial({ color: 0xfff6e0, toneMapped: false });
     const nL = Math.floor(SB.length / 3); const li = new THREE.InstancedMesh(lg, lm, nL); const d = new THREE.Object3D();
@@ -469,28 +469,137 @@ const World = (() => {
     };
   })();
 
+  /* ---------- roof truss ring (white steel lattice hanging under the roof edge) ---------- */
+  {
+    const steel = new THREE.MeshStandardMaterial({ color: 0xf2f3f5, metalness: 0.5, roughness: 0.35 });
+    const R = topD - 16.6, yT = topH + 7.3, yB = topH + 5.4, n = SB.length;
+    const pts = (y) => SB.map(sm => new THREE.Vector3(sm.cx + sm.nx * R, y, sm.cz + sm.nz * R));
+    const T = pts(yT), Bt = pts(yB);
+    const segs = [];
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; segs.push([T[i], T[j]], [Bt[i], Bt[j]], [Bt[i], T[j]], [T[i], Bt[i]]); }
+    const g = new THREE.CylinderGeometry(0.09, 0.09, 1, 5); g.translate(0, 0.5, 0); g.rotateX(Math.PI / 2);
+    const im = new THREE.InstancedMesh(g, steel, segs.length); const d = new THREE.Object3D();
+    segs.forEach((sg, i) => { d.position.copy(sg[0]); d.lookAt(sg[1]); d.scale.set(1, 1, sg[0].distanceTo(sg[1])); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
+    scene.add(im);
+    // hanging flags of many colours along the roof edge
+    const fg = new THREE.PlaneGeometry(1.1, 1.6); fg.translate(0, -0.8, 0);
+    const fl = new THREE.InstancedMesh(fg, new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 0.8 }), Math.floor(n / 2));
+    const cols = [0xd62828, 0x1d4ed8, 0xffd34d, 0x16a34a, 0xffffff, 0xf97316, 0x0891b2, 0x9333ea, 0x111111];
+    for (let i = 0; i < fl.count; i++) { const sm = SB[i * 2]; d.position.set(sm.cx + sm.nx * (R + 0.6), yB - 0.1, sm.cz + sm.nz * (R + 0.6)); d.rotation.set(0, Math.atan2(sm.nx, sm.nz) + Math.PI / 2, 0); d.scale.set(1, 1, 1); d.updateMatrix(); fl.setMatrixAt(i, d.matrix); fl.setColorAt(i, new THREE.Color(cols[i % cols.length])); }
+    scene.add(fl);
+  }
+  /* ---------- camera flashes in the crowd ---------- */
+  const flashU = { uTime: { value: 0 }, uRate: { value: 0.15 } };
+  {
+    const N = lowGfx ? 300 : 900, pos = new Float32Array(N * 3), ph = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const r = Math.floor(Math.random() * B.rows), D = B.R + r * B.dr + 0.5, sm = SB[(Math.random() * SB.length) | 0];
+      pos[i * 3] = sm.cx + sm.nx * D; pos[i * 3 + 1] = B.h0 + r * B.dh + 1.1; pos[i * 3 + 2] = sm.cz + sm.nz * D; ph[i] = Math.random();
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
+    const m = new THREE.ShaderMaterial({
+      uniforms: flashU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: `attribute float aPh; uniform float uTime, uRate; varying float vA;
+        void main(){ float c = fract(uTime*(0.35+aPh*0.5) + aPh*17.0); vA = step(1.0-uRate*0.12, c) * (1.0-(c-(1.0-uRate*0.12))/(uRate*0.12+1e-4));
+          vec4 mv = modelViewMatrix*vec4(position,1.0); gl_PointSize = vA>0.0 ? 900.0/(-mv.z) : 0.0; gl_Position = projectionMatrix*mv; }`,
+      fragmentShader: `varying float vA; void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d); float a=smoothstep(0.5,0.0,r); a+=smoothstep(0.06,0.0,abs(d.x))*smoothstep(0.5,0.0,abs(d.y))*0.5+smoothstep(0.06,0.0,abs(d.y))*smoothstep(0.5,0.0,abs(d.x))*0.5; gl_FragColor=vec4(vec3(1.0,0.97,0.9)*a*vA*3.0, a*vA); }`
+    });
+    const pts = new THREE.Points(g, m); pts.frustumCulled = false; scene.add(pts);
+  }
+  /* ---------- waving flags held up in the crowd ---------- */
+  const wavU = { uTime: { value: 0 } };
+  {
+    const N = lowGfx ? 60 : 220;
+    const tex = ctex(512, 64, (g, w, h) => {
+      const F = [['#d62828', '#fff', '#1d4ed8'], ['#16a34a', '#fff', '#f97316'], ['#111', '#d62828', '#ffd34d'], ['#1d4ed8', '#ffd34d', '#1d4ed8'], ['#fff', '#d62828', '#fff'], ['#0891b2', '#fff', '#0891b2'], ['#9333ea', '#ffd34d', '#9333ea'], ['#d62828', '#16a34a', '#d62828']];
+      F.forEach((f, i) => { const x = i * w / 8; f.forEach((c, k) => { g.fillStyle = c; if (i % 2) g.fillRect(x + k * w / 24, 0, w / 24, h); else g.fillRect(x, k * h / 3, w / 8, h / 3); }); });
+    }, 1, 1);
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    const fg = new THREE.PlaneGeometry(1.2, 0.8, 6, 1); fg.translate(0.6, 1.9, 0);
+    const m = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uTime = wavU.uTime;
+      sh.vertexShader = 'attribute float aF;\nuniform float uTime;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); float k=max(0.0,position.x)/1.2; transformed.z += sin(uTime*6.0 + position.x*4.0 + aF*31.0)*0.18*k; transformed.y += sin(uTime*2.0+aF*9.0)*0.15;`)
+        .replace('#include <uv_vertex>', `#include <uv_vertex>\n#ifdef USE_UV\n vUv = vec2((floor(aF*8.0)+uv.x)/8.0, uv.y);\n#endif`);
+    };
+    const im = new THREE.InstancedMesh(fg, m, N); const d = new THREE.Object3D(); const aF = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const r = 2 + Math.floor(Math.random() * (B.rows - 3)), D = B.R + r * B.dr + 0.45, sm = SB[(Math.random() * SB.length) | 0];
+      d.position.set(sm.cx + sm.nx * D, B.h0 + r * B.dh, sm.cz + sm.nz * D); d.rotation.set(0, Math.atan2(-sm.nx, -sm.nz) + Math.PI / 2 + (Math.random() - 0.5), 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); aF[i] = Math.random();
+    }
+    fg.setAttribute('aF', new THREE.InstancedBufferAttribute(aF, 1));
+    im.frustumCulled = false; scene.add(im);
+  }
+
   /* ---------- camera rig ---------- */
-  const rig = { pos: new THREE.Vector3(30, 14, 20), look: new THREE.Vector3(0, 1, 40), cpos: new THREE.Vector3(30, 14, 20), clook: new THREE.Vector3(0, 1, 40), k: 3, fov: 48 };
-  function camTo(pos, look, k = 3, fov) { rig.pos.copy(pos); rig.look.copy(look); rig.k = k; if (fov) rig.fov = fov; }
+  const rig = { pos: new THREE.Vector3(30, 14, 20), look: new THREE.Vector3(0, 1, 40), cpos: new THREE.Vector3(30, 14, 20), clook: new THREE.Vector3(0, 1, 40), k: 3, fov: 48, lock: false, roll: 0 };
+  function camTo(pos, look, k = 3, fov) { if (rig.lock) return; rig.pos.copy(pos); rig.look.copy(look); rig.k = k; if (fov) rig.fov = fov; }
   function camSnap() { rig.cpos.copy(rig.pos); rig.clook.copy(rig.look); }
+  /* hard cut used by the cinematic director */
+  function setCam(pos, look, fov) { rig.pos.copy(pos); rig.look.copy(look); rig.cpos.copy(pos); rig.clook.copy(look); if (fov) { rig.fov = fov; camera.fov = fov; camera.updateProjectionMatrix(); } }
 
   const crowd = { target: 0.2, wave: 0, waveT: 0 };
   function excite(v, hold = 0) { crowd.target = Math.max(crowd.target, v); crowdU.uExcite.value = Math.max(crowdU.uExcite.value, v * 0.8); }
   function mexicanWave(sec = 10) { crowd.waveT = sec; }
 
-  window.addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+  /* ---------- post-processing: bloom + filmic grade + vignette ---------- */
+  let composer = null, bloom = null, grade = null;
+  function setupFX() {
+    if (lowGfx || !THREE.EffectComposer || !THREE.UnrealBloomPass || !renderer.capabilities.isWebGL2) return;
+    try {
+      const sz = renderer.getDrawingBufferSize(new THREE.Vector2());
+      const RT = THREE.WebGLMultisampleRenderTarget || THREE.WebGLRenderTarget;
+      const rt = new RT(sz.x, sz.y, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
+      composer = new THREE.EffectComposer(renderer, rt);
+      composer.addPass(new THREE.RenderPass(scene, camera));
+      bloom = new THREE.UnrealBloomPass(new THREE.Vector2(sz.x / 2, sz.y / 2), 0.38, 0.55, 1.15); composer.addPass(bloom);
+      grade = new THREE.ShaderPass({
+        uniforms: { tDiffuse: { value: null }, exposure: { value: 0.82 }, vig: { value: 0.45 }, sat: { value: 1.2 }, time: { value: 0 }, flash: { value: 0 } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);} ',
+        fragmentShader: `uniform sampler2D tDiffuse; uniform float exposure, vig, sat, time, flash; varying vec2 vUv;
+          vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
+          float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+          void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb * exposure;
+            c = aces(c);
+            c = pow(c, vec3(1.0/2.2));
+            float l = dot(c, vec3(0.299,0.587,0.114)); c = mix(vec3(l), c, sat);
+            c = (c-0.5)*1.16+0.5; c *= vec3(1.02,1.0,0.97);
+            vec2 q = vUv-0.5; c *= 1.0 - vig*pow(length(q)*1.35, 2.6);
+            c += (hash(vUv*1000.0+time)-0.5)*0.018;
+            c = mix(c, vec3(1.0), flash);
+            gl_FragColor = vec4(c,1.0); }`
+      });
+      composer.addPass(grade);
+      renderer.toneMapping = THREE.NoToneMapping; renderer.outputEncoding = THREE.LinearEncoding;
+      skyMat.uniforms.uLin.value = 1;
+      scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
+    } catch (e) { console.warn('post-processing off', e); composer = null; }
+  }
+  setupFX();
+  function resize() {
+    renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+    if (composer) { const sz = renderer.getDrawingBufferSize(new THREE.Vector2()); composer.setSize(innerWidth, innerHeight); bloom && bloom.setSize(sz.x / 2, sz.y / 2); }
+  }
+  window.addEventListener('resize', resize);
 
   const photoCam = new THREE.PerspectiveCamera(16, 16 / 9, 0.1, 400);
   function snapPhoto(canvas2d, x) {
-    // render a side-on finish-line frame into a 2D canvas
+    // render a side-on finish-line frame into a 2D canvas (plain render path with tone mapping)
     photoCam.position.set(x, 2.6, TR.R1 - 16); photoCam.lookAt(x, 0.9, TR.laneZ(3.5));
     photoCam.aspect = canvas2d.width / canvas2d.height; photoCam.updateProjectionMatrix();
-    renderer.render(scene, photoCam);
+    const tm = renderer.toneMapping, oe = renderer.outputEncoding, ul = skyMat.uniforms.uLin.value;
+    if (composer) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputEncoding = THREE.sRGBEncoding; skyMat.uniforms.uLin.value = 0; }
+    renderer.setRenderTarget(null); renderer.render(scene, photoCam);
     const g = canvas2d.getContext('2d');
     const src = renderer.domElement, sw = src.width, sh = src.height, ar = canvas2d.width / canvas2d.height;
     let cw = sw, ch = sw / ar; if (ch > sh) { ch = sh; cw = sh * ar; }
     g.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, canvas2d.width, canvas2d.height);
+    if (composer) { renderer.toneMapping = tm; renderer.outputEncoding = oe; skyMat.uniforms.uLin.value = ul; }
+    render();
   }
+  let flashV = 0;
+  function whiteFlash(v = 0.6) { flashV = Math.max(flashV, v); }
 
   let t = 0;
   function update(dt) {
@@ -499,6 +608,7 @@ const World = (() => {
     const a = 1 - Math.exp(-rig.k * dt);
     rig.cpos.lerp(rig.pos, a); rig.clook.lerp(rig.look, a);
     camera.position.copy(rig.cpos); camera.lookAt(rig.clook);
+    if (rig.roll) camera.rotateZ(rig.roll);
     if (Math.abs(camera.fov - rig.fov) > 0.05) { camera.fov += (rig.fov - camera.fov) * a; camera.updateProjectionMatrix(); }
     sky.position.copy(camera.position);
     // shadow follows focus
@@ -508,13 +618,16 @@ const World = (() => {
     crowd.target = Math.max(0.18, crowd.target - dt * 0.12);
     const ex = crowdU.uExcite.value; crowdU.uExcite.value = ex + (crowd.target - ex) * Math.min(1, dt * 2.5);
     crowd.waveT -= dt; crowdU.uWave.value += ((crowd.waveT > 0 ? 1 : 0) - crowdU.uWave.value) * Math.min(1, dt * 1.5);
-    crowdU.uTime.value = t;
+    crowdU.uTime.value = t; flashU.uTime.value = t; wavU.uTime.value = t;
+    flashU.uRate.value = 0.08 + crowdU.uExcite.value * 0.9;
     World_adTex.offset.x = (t * 0.02) % 1;
     conf.update(dt, t); puff.update(dt);
+    flashV = Math.max(0, flashV - dt * 2.5);
+    if (grade) { grade.uniforms.time.value = t % 10; grade.uniforms.flash.value = flashV; }
     window.Audio2 && Audio2.crowdLevel(crowdU.uExcite.value, crowdU.uWave.value);
   }
-  function render() { renderer.render(scene, camera); }
+  function render() { if (composer) composer.render(); else renderer.render(scene, camera); }
 
-  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, rig, excite, mexicanWave, drawScreen, snapPhoto, judgeLights, podium, conf, puff, crowdU, get time() { return t; } };
+  return { renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, judgeLights, podium, conf, puff, crowdU, get fx() { return !!composer; }, get time() { return t; } };
 })();
 var World_adTex, World_crowdCount;
