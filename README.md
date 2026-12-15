@@ -23,7 +23,7 @@ A 3D browser athletics party game for playing with friends. It has a full stadiu
 | **Vault** | Run in rhythm, **ACTION** on the springboard, then **hold ACTION** to tuck and flip and let go to open up and land upright. Scored on difficulty + execution, best of 2. |
 | **Speed Climbing** | Everyone races up a 15 m wall at once: tap in rhythm, press **ACTION** at each yellow hold or slip back down. |
 
-Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day**, **Speed Day**, **Skills Day** and **Grand Games** (all 17). Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
+Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day**, **Speed Day**, **Skills Day** and **Grand Games** (all 17). Or pick **Custom** and tap the events you want, in the order you want to play them. Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
 
 Runners are locked in their own lanes. Every event ends with a medal ceremony on the podium (with confetti). Each device keeps leaderboards per event.
 

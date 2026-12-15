@@ -50,10 +50,10 @@ const ctx = {
   isLocalHuman: p => p.owner === Net.myId && !p.cpu,
   send: m => {
     // tag event traffic with the event index so late copies never leak into the next event
-    if (G.sess) m.ei = G.sess.idx;
+    if (G.sess) m.ei = evTag();
     Net.send(m);
     // a score or finish that is lost in a network blip would cost the player the attempt: send it again (handlers ignore repeats)
-    if (Net.online && (m.t === 'att' || m.t === 'done')) [1500, 4000, 9000].forEach(d => setTimeout(() => { if (G.ev && G.sess && G.sess.idx === m.ei) Net.send(m); }, d));
+    if (Net.online && (m.t === 'att' || m.t === 'done')) [1500, 4000, 9000].forEach(d => setTimeout(() => { if (G.ev && G.sess && evTag() === m.ei) Net.send(m); }, d));
   },
   keyName(p, kind) { const k = KEYSETS[p.ks || 0]; return `<kbd>${kind === 'tap' ? k.lt : k.la}</kbd>`; },
   keysHint(p, act) { const k = KEYSETS[p.ks || 0]; return `TAP <kbd>${k.lt}</kbd>${(p.ks || 0) === 0 ? ' / <kbd>Space</kbd>' : ''}${act ? ` &nbsp; ${act} <kbd>${k.la}</kbd>` : ''}`; },
@@ -94,6 +94,7 @@ function hostStartSession(program) {
 }
 /* every client tracks where the session is (sess id / event / stage); the host
    advertises its key in each heartbeat and re-sends what a guest missed */
+function evTag() { return G.sess ? G.sess.id + ':' + G.sess.idx : ''; }
 function syncKey() { return G.sess ? G.sess.id + '/' + G.sess.idx + '/' + G.stage : 'none'; }
 function keepCrit(k, m) { if (Net.host) { if (k === 'sess') G.crit = { sess: m }; else if (G.crit) G.crit[k] = m; } }
 function onSync(m) {
@@ -270,7 +271,7 @@ Net.onMsg = m => {
     case 'bye': if (Net.host) { G.lobby.players = G.lobby.players.filter(p => p.id !== m.f); pushLobby(); } return;
     case 'hostgone': if (!Net.host) { leaveOnline('The host closed the room.'); } return;
   }
-  if (m.ei != null && G.sess && m.ei !== G.sess.idx) return;
+  if (m.ei != null && G.sess && m.ei !== evTag()) return;
   if (G.ev && (m.t === 'go' || m.t === 'restart' || m.t === 'turn' || m.t === 'rel' || m.t === 'att' || m.t === 'done' || m.t === 'fs' || m.t === 'ex')) {
     if (['go', 'restart', 'turn'].includes(m.t) && !fromHost(m)) return;
     G.ev.msg(m);
@@ -297,7 +298,7 @@ async function hostOnline() {
   history.replaceState(null, '', '?room=' + Net.code);
   show('lobby'); renderLobby(); pushLobby();
 }
-function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
+function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cust: G.pick === 'custom' ? G.custom : null, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
 function lobbyHello(m) {
   G.lobby.seen.set(m.f, performance.now());
   if (!G.lobby.players.find(p => p.id === m.f)) {
@@ -330,7 +331,7 @@ async function joinOnline(code) {
 function lobbyUpdate(m) {
   if (G.lobby.hostId && G.lobby.hostId !== m.f) return;
   G.lobby.hostId = m.f; G.lastHost = performance.now(); netBanner(null);
-  G.lobby.players = m.players || []; G.lobby.pick = m.pick; G.lobby.cpu = m.cpu; G.lobby.busy = m.busy;
+  G.lobby.players = m.players || []; G.lobby.pick = m.pick; G.lobby.cust = m.cust; G.lobby.cpu = m.cpu; G.lobby.busy = m.busy;
   if (!G.joined && G.lobby.players.some(p => p.id === Net.myId)) { G.joined = true; $('netErr').textContent = ''; if (!G.wasJoined && !G.sess) show('lobby'); toast((G.wasJoined ? 'Back in room ' : 'Joined room ') + Net.code); G.wasJoined = true; }
   else if (G.joined && !G.lobby.players.some(p => p.id === Net.myId)) G.joined = false;   // the host dropped us: the next ping re-joins
   // missed a "next event" / "results" message while asleep? ask the host to re-send it
@@ -354,20 +355,47 @@ function renderLobby() {
   $('lobLink').value = location.origin + location.pathname + '?room=' + Net.code;
   $('lobNet').textContent = Net.brokersUp ? `Relay connected (${Net.brokersUp}/3 servers) - friends on any network can join.` : 'Connecting to the relay…';
   $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">Connecting…</div>';
-  $('lobHost').classList.toggle('hidden', !Net.host); $('lobStart').classList.toggle('hidden', !Net.host);
+  $('lobHost').classList.toggle('hidden', !Net.host); $('lobCpu').classList.toggle('hidden', !Net.host); document.querySelector('.room').classList.toggle('solo', !Net.host); $('lobStart').classList.toggle('hidden', !Net.host);
   $('lobWait').classList.toggle('hidden', Net.host);
-  if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick ? (PROGRAMS[G.lobby.pick] ? PROGRAMS[G.lobby.pick].name : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
+  if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick === 'custom' ? 'Custom: ' + (G.lobby.cust || []).filter(k => EVENTS[k]).map(k => EVENTS[k].name).join(', ') : G.lobby.pick ? (PROGRAMS[G.lobby.pick] ? PROGRAMS[G.lobby.pick].name : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
 }
 Net.onStatus = () => { if (G.screen === 'lobby') renderLobby(); };
 
 /* ---------------- menu ---------------- */
+/* event picker (menu + lobby): programmes, a custom programme you tick together yourself, or one event */
+G.custom = (store.get('mr_custom', []) || []).filter(k => EVENTS[k]);
+const pickers = [];
 function eventCards(el, onPick) {
-  el.innerHTML = Object.keys(PROGRAMS).map(k => `<div class="ev full" data-k="${k}"><div class="i">${PROGRAMS[k].icon}</div><div><div class="n">${PROGRAMS[k].name}</div><div class="d">${PROGRAMS[k].desc}</div></div></div>`).join('') +
-    Object.keys(EVENTS).map(k => `<div class="ev" data-k="${k}"><div class="i">${EVENTS[k].icon}</div><div class="n">${EVENTS[k].name}</div><div class="d">${EVENTS[k].desc}</div></div>`).join('');
-  el.querySelectorAll('.ev').forEach(d => d.onclick = () => { G.pick = d.dataset.k; markPick(); onPick && onPick(); });
-  markPick();
+  el.innerHTML = '<div class="pks">Programmes</div>' +
+    Object.keys(PROGRAMS).map(k => `<div class="ev full" data-k="${k}"><div class="i">${PROGRAMS[k].icon}</div><div><div class="n">${PROGRAMS[k].name}</div><div class="d">${PROGRAMS[k].desc}</div></div></div>`).join('') +
+    `<div class="ev full cust" data-k="custom"><div class="i">🛠️</div><div class="cb"><div class="n">Custom - pick your own events <span class="cn"></span></div><div class="d cd"></div></div><div class="cbtn"><button class="ghost sm" data-a="all">All</button><button class="ghost sm" data-a="clear">Clear</button></div></div>` +
+    '<div class="pks">Single events <span class="ph"></span></div>' +
+    Object.keys(EVENTS).map(k => `<div class="ev" data-k="${k}"><span class="ord"></span><div class="i">${EVENTS[k].icon}</div><div class="n">${EVENTS[k].name}</div><div class="d">${EVENTS[k].desc}</div></div>`).join('');
+  el.querySelectorAll('.ev').forEach(d => d.onclick = () => {
+    const k = d.dataset.k;
+    if (G.pick === 'custom' && EVENTS[k]) { const i = G.custom.indexOf(k); if (i >= 0) G.custom.splice(i, 1); else G.custom.push(k); store.set('mr_custom', G.custom); }
+    else G.pick = k;
+    markPick(); onPick && onPick();
+  });
+  el.querySelectorAll('.cbtn button').forEach(b => b.onclick = e => {
+    e.stopPropagation(); G.pick = 'custom';
+    G.custom = b.dataset.a === 'all' ? Object.keys(EVENTS) : []; store.set('mr_custom', G.custom);
+    markPick(); onPick && onPick();
+  });
+  pickers.push(el); markPick();
 }
-function markPick() { document.querySelectorAll('.ev').forEach(d => d.classList.toggle('sel', d.dataset.k === G.pick)); }
+function markPick() {
+  const cust = G.pick === 'custom';
+  document.querySelectorAll('.ev').forEach(d => {
+    const k = d.dataset.k, i = cust ? G.custom.indexOf(k) : -1;
+    d.classList.toggle('sel', k === G.pick || i >= 0);
+    const o = d.querySelector('.ord'); if (o) o.textContent = i >= 0 ? i + 1 : '';
+  });
+  document.querySelectorAll('.cust .cn').forEach(e => e.textContent = G.custom.length ? `(${G.custom.length})` : '');
+  document.querySelectorAll('.cust .cd').forEach(e => e.textContent = G.custom.length ? G.custom.map(k => EVENTS[k].name).join(' → ') : 'Choose this, then tap events below in the order you want to play them.');
+  document.querySelectorAll('.pks .ph').forEach(e => e.textContent = cust ? '- tap to add or remove from your custom programme' : '');
+}
+function pickOk() { if (G.pick === 'custom' && !programFor('custom').length) { toast('Tap the events you want in your custom programme first'); return false; } return true; }
 function renderMenu() {
   const pl = $('plist');
   pl.innerHTML = G.locals.map((l, i) => `<div class="prow"><span class="sw" data-i="${i}" style="background:${hex(l.color)}" title="Change colour"></span><input type="text" maxlength="16" value="${esc(l.name)}" data-i="${i}"><span class="keys">TAP <kbd>${KEYSETS[i].lt}</kbd> ACTION <kbd>${KEYSETS[i].la}</kbd></span>${i ? `<button class="x" data-i="${i}">✕</button>` : ''}</div>`).join('');
@@ -382,6 +410,7 @@ function renderMenu() {
 function startLocal() {
   Audio2.init();
   Net.startLocal(); G.lobby = { players: [], seen: new Map(), hostId: Net.myId };
+  if (!pickOk()) return;
   const program = programFor(G.pick);
   hostStartSession(program);
 }
@@ -443,7 +472,7 @@ $('sndBtn').onclick = () => { Audio2.init(); Audio2.toggle(); renderMenu(); };
 $('botBtn').onclick = () => { G.skipBots = !G.skipBots; store.set('mr_skipbots', G.skipBots); renderMenu(); };
 $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Invite link copied!'), () => { $('lobLink').select(); document.execCommand('copy'); toast('Invite link copied!'); }); };
 $('leaveBtn').onclick = () => leaveOnline('');
-$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; hostStartSession(programFor(G.pick)); };
+$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; if (!pickOk()) return; hostStartSession(programFor(G.pick)); };
 $('resNext').onclick = hostContinue;
 /* skipping only ever touches bots: friends' turns always play out */
 function skipBots() { G.skipBots = true; store.set('mr_skipbots', true); $('skipBtn').classList.add('hidden'); toast('Skipping bot turns (change it on the menu)'); if (G.ev && G.ev.skipNow) G.ev.skipNow(); }

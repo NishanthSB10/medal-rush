@@ -725,4 +725,4 @@ const PROGRAMS = {
   jumps: { icon: '🦘', name: 'Jumps Day - 4 events', desc: 'Long jump, triple jump, high jump, pole vault.', ev: ['longjump', 'triple', 'highjump', 'polevault'] },
   grand: { icon: '👑', name: 'Grand Games - all 12 events', desc: 'Everything, from the 100 m to archery. Points per event, champions crowned at the end.', ev: ['sprint', 'longjump', 'shot', 'highjump', 'hurdles', 'discus', 'polevault', 'javelin', 'triple', 'hammer', 'lifting', 'archery'] }
 };
-function programFor(pick) { return PROGRAMS[pick] ? PROGRAMS[pick].ev.slice() : [pick]; }
+function programFor(pick) { if (pick === 'custom') return (G.custom || []).filter(k => EVENTS[k]); return PROGRAMS[pick] ? PROGRAMS[pick].ev.slice() : [pick]; }

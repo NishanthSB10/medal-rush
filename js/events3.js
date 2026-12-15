@@ -361,7 +361,7 @@ class ClimbEv {
     ];
     Cine.play(shots, () => { TV.hideBanner(); if (ctx.isHost()) this.hostGo(); });
   }
-  catchUp(m) { if (m.t === 'go' && this.phase === 'intro') { m.ei = G.sess.idx; G.ev.msg(m); } }
+  catchUp(m) { if (m.t === 'go' && this.phase === 'intro') { m.ei = evTag(); G.ev.msg(m); } }
   laneX(p) { return this.C.x0 + this.C.dx * p.lane; }
   camWide() { const C = this.C, cx = C.x0 + C.dx * (this.parts.length - 1) / 2; World.camTo(V3(cx, 4.5, C.z + 21), V3(cx, 6, C.z), 2, 50); }
   part(id) { return this.parts.find(p => p.id === id); }

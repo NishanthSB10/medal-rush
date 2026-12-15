@@ -211,7 +211,7 @@ class RaceEv {
     }
   }
   part(id) { return this.parts.find(p => p.id === id); }
-  catchUp(m) { if (m.t === 'go' && !this.went) { m.ei = G.sess.idx; G.ev.msg(m); } }
+  catchUp(m) { if (m.t === 'go' && !this.went) { m.ei = evTag(); G.ev.msg(m); } }
   resetRunners() {
     this.parts.forEach(p => {
       const r = p.r; Object.assign(r, { E: 1, x: 0, v: 0, fin: null, react: null, air: -1, tox: 0, hh: 0 }); rhyReset(r);
@@ -430,18 +430,21 @@ class TurnEv {
     if (this.dead || !this.ctx.isHost()) return;
     clearTimeout(this.skipT);
     const nx = this.nextTurn();
-    if (!nx) { this.ctx.finish(this.rows(), 'desc'); return; }
+    // the host advances only when the result of THIS turn comes in (exactly one chain of turns)
+    this.cur = null;
+    if (!nx) { if (!this.finished) { this.finished = true; this.ctx.finish(this.rows(), 'desc'); } return; }
     const p = this.part(nx.pid);
     if (p && p.cpu && G.skipBots) {
       // bots' attempts are worked out instantly: no run-up to sit through
       this.ctx.send(Object.assign({ t: 'att', pid: p.id, n: nx.n, kg: nx.kg, skip: 1 }, this.quickAtt(p, nx)));
       this.skipT = setTimeout(() => this.hostNext(), 450); return;
     }
+    this.cur = { pid: nx.pid, n: nx.n };
     this.seq = (this.seq || 0) + 1;
     this.ctx.send(Object.assign({ t: 'turn', seq: this.seq }, nx));
   }
   /* a guest that missed a turn message while reconnecting picks it up from the host heartbeat */
-  catchUp(m) { if (m.t === 'turn' && m.seq > (this.seq || 0) && !(this.part(m.pid) || {})._done?.has(m.n)) { m.ei = G.sess.idx; G.ev.msg(m); } }
+  catchUp(m) { if (m.t === 'turn' && m.seq > (this.seq || 0) && !(this.part(m.pid) || {})._done?.has(m.n)) { m.ei = evTag(); G.ev.msg(m); } }
   /* skip the bot attempt that is playing right now */
   skipNow() {
     const p = this.active; if (!this.ctx.isHost() || !p || !p.cpu || this.attemptDone) return;
@@ -457,7 +460,7 @@ class TurnEv {
       if (p.att.length <= m.n) p.att[m.n] = m.val;
       this.recordAtt(p, m);
       this.refreshSide();
-      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, m.skip ? 400 : this.delayFor ? this.delayFor(m) : m.ok ? 5400 : 2300); }
+      if (this.ctx.isHost() && this.cur && this.cur.pid === m.pid && this.cur.n === m.n) { this.cur = null; clearTimeout(this.toT); setTimeout(() => { if (!this.dead) this.hostNext(); }, m.skip ? 400 : this.delayFor ? this.delayFor(m) : m.ok ? 5400 : 2300); }
     } else this.msg2 && this.msg2(m);
   }
   playIntro(site) {

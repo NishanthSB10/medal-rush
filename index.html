@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Medal Rush: Track &amp; Field Party</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='38' r='20' fill='%23ffd34d' stroke='%23b8860b' stroke-width='4'/><path d='M20 4l12 18L44 4' fill='none' stroke='%23d62828' stroke-width='7'/></svg>">
-<link rel="stylesheet" href="style.css?v=28">
+<link rel="stylesheet" href="style.css?v=29">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -41,7 +41,7 @@
     </div>
     <div class="card wide">
       <h2>Pick an event</h2>
-      <div id="events"></div>
+      <div id="events" class="picker"></div>
       <div class="row end"><button id="lbBtn" class="ghost">Leaderboards</button><button id="botBtn" class="ghost" title="Bots' long jump, javelin and lifting turns">Bot turns: watch</button><button id="sndBtn" class="ghost">Sound: on</button><button id="startBtn" class="go">START ▶</button></div>
     </div>
   </div>
@@ -50,19 +50,23 @@
 
 <!-- LOBBY -->
 <div id="lobby" class="screen hidden">
-  <div class="card lob">
-    <h2>Private room</h2>
-    <div class="code" id="lobCode">-----</div>
-    <div class="row"><input id="lobLink" readonly><button id="copyBtn">Copy invite link</button></div>
-    <div id="lobNet" class="muted"></div>
-    <h3>Athletes in the room</h3>
-    <div id="lobList"></div>
-    <div id="lobHost">
-      <div class="row"><label>CPU athletes <b id="cpuV2">2</b></label><input id="cpuN2" type="range" min="0" max="7" value="2"></div>
-      <div id="events2"></div>
+  <div class="card room">
+    <div class="roomL">
+      <h2>Private room</h2>
+      <div class="muted">Room code - share it with your friends</div>
+      <div class="code" id="lobCode">-----</div>
+      <div class="row"><input id="lobLink" readonly><button id="copyBtn">Copy invite link</button></div>
+      <div id="lobNet" class="muted"></div>
+      <h3>Athletes in the room</h3>
+      <div id="lobList"></div>
+      <div id="lobCpu" class="row"><label>CPU athletes <b id="cpuV2">2</b></label><input id="cpuN2" type="range" min="0" max="7" value="2"></div>
+      <div id="lobWait" class="muted">Waiting for the host to start…</div>
+      <div class="row end"><button id="leaveBtn" class="ghost">Leave</button><button id="lobStart" class="go">START ▶</button></div>
     </div>
-    <div class="row end"><button id="leaveBtn" class="ghost">Leave</button><button id="lobStart" class="go">START ▶</button></div>
-    <div id="lobWait" class="muted">Waiting for the host to start…</div>
+    <div class="roomR" id="lobHost">
+      <h2>Pick an event</h2>
+      <div id="events2" class="picker"></div>
+    </div>
   </div>
 </div>
 
@@ -101,14 +105,14 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
-<script src="js/audio.js?v=28"></script>
-<script src="js/world.js?v=28"></script>
-<script src="js/athlete.js?v=28"></script>
-<script src="js/net.js?v=28"></script>
-<script src="js/events.js?v=28"></script>
-<script src="js/events2.js?v=28"></script>
-<script src="js/events3.js?v=28"></script>
-<script src="js/cine.js?v=28"></script>
-<script src="js/game.js?v=28"></script>
+<script src="js/audio.js?v=29"></script>
+<script src="js/world.js?v=29"></script>
+<script src="js/athlete.js?v=29"></script>
+<script src="js/net.js?v=29"></script>
+<script src="js/events.js?v=29"></script>
+<script src="js/events2.js?v=29"></script>
+<script src="js/events3.js?v=29"></script>
+<script src="js/cine.js?v=29"></script>
+<script src="js/game.js?v=29"></script>
 </body>
 </html>
