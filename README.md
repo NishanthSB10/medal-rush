@@ -17,8 +17,13 @@ A 3D browser athletics party game for playing with friends. It has a full stadiu
 | **Discus** | **Tap in rhythm** to spin, then **ACTION** at about 36°. Too flat or too steep lands out of the sector. |
 | **Hammer Throw** | Like the discus, with a longer spin; release at about 42°. |
 | **Archery** | **TAP** to draw, **ACTION** to loose while the sight sways. The wind pushes the arrow, so loose while the sight is upwind of the gold. 3 arrows. |
+| **200 m** | Staggered start on the bend, then the home straight. Rhythm tapping like the 100 m. |
+| **400 m** | A full lap with a stamina bar: tapping hard drains it, so stay low in the green early, then kick for home. |
+| **Trap Shooting** | **TAP** calls "PULL!", **ACTION** fires as the swinging sight crosses the clay. 2 shots per clay, 2 rounds of 5. |
+| **Vault** | Run in rhythm, **ACTION** on the springboard, then **hold ACTION** to tuck and flip and let go to open up and land upright. Scored on difficulty + execution, best of 2. |
+| **Speed Climbing** | Everyone races up a 15 m wall at once: tap in rhythm, press **ACTION** at each yellow hold or slip back down. |
 
-Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day** and **Grand Games** (all 12). Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
+Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day**, **Speed Day**, **Skills Day** and **Grand Games** (all 17). Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
 
 Runners are locked in their own lanes. Every event ends with a medal ceremony on the podium (with confetti). Each device keeps leaderboards per event.
 

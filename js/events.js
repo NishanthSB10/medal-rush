@@ -49,7 +49,7 @@ class Brain {
   rate(dt) {
     this.wander += (this.rnd() - 0.5) * dt * 6 * (1.2 - this.s);
     this.wander = clamp(this.wander * (1 - dt * 0.6), -2.6 * (1.1 - this.s), 2.6 * (1.1 - this.s));
-    return 6.75 - (1 - this.s) * 1.5 + this.wander;
+    return (6.75 - (1 - this.s) * 1.5 + this.wander) * (this.k || 1);
   }
   /* returns number of taps due at time t */
   taps(t, dt) { const out = []; const rt = this.rate(dt); while (t >= this.next) { out.push(this.next); this.next += (1 / rt) * (0.85 + this.rnd() * 0.3); } return out; }
@@ -95,16 +95,18 @@ class RaceEv {
   constructor(kind, parts, seed, ctx) {
     this.kind = kind; this.parts = parts; this.ctx = ctx; this.rnd = mulberry(seed);
     this.hurdles = kind === 'hurdles';
-    this.dist = this.hurdles ? 110 : 100; this.vmax = this.hurdles ? 9.75 : 11.6;
+    this.oval = kind === 'r200' || kind === 'r400'; this.stamina = kind === 'r400';
+    this.dist = { sprint: 100, hurdles: 110, r200: 200, r400: 400 }[kind]; this.vmax = { sprint: 11.6, hurdles: 9.75, r200: 11.3, r400: 10.4 }[kind];
     this.startX = TR.FIN - this.dist;
-    this.name = this.hurdles ? '110 m HURDLES' : '100 m SPRINT';
+    this.name = { sprint: '100 m SPRINT', hurdles: '110 m HURDLES', r200: '200 m', r400: '400 m' }[kind];
+    this._o = {};
     this.phase = 'intro'; this.t = 0; this.seqT = 0; this.gunAt = 99; this.raceT = 0; this.photoTaken = false; this.fsLock = false;
     this.objs = [];
     parts.forEach((p, i) => {
       p.lane = LANE_ORDER[i % 8];
-      p.r = { x: 0, v: 0, st: 'idle', warned: false, dq: false, fin: null, react: null, air: -1, tox: 0, hh: 0, netX: 0, netV: 0, netT: 0, phx: 0 };
+      p.r = { E: 1, x: 0, v: 0, st: 'idle', warned: false, dq: false, fin: null, react: null, air: -1, tox: 0, hh: 0, netX: 0, netV: 0, netT: 0, phx: 0 };
       rhyReset(p.r);
-      p.ath.g.position.set(this.startX - 3, 0, TR.laneZ(p.lane)); p.ath.face(Math.PI / 2); p.ath.g.visible = true;
+      this.place(p, -3); p.ath.g.position.y = 0; p.ath.g.visible = true;
       if (p.cpu) p.brain = new Brain(p.skill, this.rnd);
     });
     // starting blocks
@@ -113,7 +115,7 @@ class RaceEv {
       const g = new THREE.Group();
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.04, 0.08), bm); rail.position.y = 0.02; g.add(rail);
       [[0.18, 0.09], [-0.15, -0.09]].forEach(([x, z]) => { const p = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.14), pm); p.position.set(x, 0.08, z); p.rotation.z = 0.8; p.castShadow = true; g.add(p); });
-      g.position.set(this.startX - 0.55, 0, TR.laneZ(l)); World.scene.add(g); this.objs.push(g);
+      const o = this.ptAt(-0.55, TR.laneZ(l)); g.position.set(o.x, 0, o.z); g.rotation.y = o.a - Math.PI / 2; World.scene.add(g); this.objs.push(g);
     }
     // hurdles (instanced)
     if (this.hurdles) {
@@ -134,8 +136,30 @@ class RaceEv {
     ctx.hud.title(this.name);
     World.drawScreen(this.name, parts.map(p => ['Lane ' + (p.lane + 1) + '  ' + p.name, p.cpu ? 'CPU' : '']), 'Get ready!');
     this.rec = new Rec(parts.map(p => p.ath)); this.recT = 0;
-    World.camTo(V3(this.startX + 16, 2.2, TR.laneZ(6) + 5), V3(this.startX - 1, 0.9, TR.laneZ(3.5)), 1.2, 40); World.camSnap();
-    this.introCine();
+    if (this.oval) { this.startCam(true); World.camSnap(); this.introOval(); }
+    else { World.camTo(V3(this.startX + 16, 2.2, TR.laneZ(6) + 5), V3(this.startX - 1, 0.9, TR.laneZ(3.5)), 1.2, 40); World.camSnap(); this.introCine(); }
+  }
+  /* point on the running line of radius R, d metres after this race's start line */
+  ptAt(d, R) { return this.oval ? ovalPos(2 * TR.L - (this.dist - d), R, {}) : { x: this.startX + d, z: R, a: Math.PI / 2 }; }
+  place(p, d) { const o = this.ptAt(d, TR.laneZ(p.lane)), g = p.ath.g; g.position.x = o.x; g.position.z = o.z; g.rotation.y = o.a; }
+  /* camera on the infield looking at the staggered start */
+  startCam(wide) {
+    const c = this.ptAt(wide ? 14 : 8, TR.R1 - (wide ? 9 : 6)), cp = V3(c.x, wide ? 5 : 2.6, c.z);
+    const l = this.ptAt(-1, TR.laneZ(3.5)); World.camTo(cp, V3(l.x, 0.8, l.z), 1.5, wide ? 52 : 44);
+  }
+  introOval() {
+    const ctx = this.ctx, E = EVENTS[this.kind], lanes = this.parts.slice().sort((a, b) => a.lane - b.lane);
+    const shots = [{ d: 3.4, fov: [55, 48], cam: u => { const a = 2.2 + u * 0.7; return { p: V3(Math.cos(a) * 105, 52 - u * 16, Math.sin(a) * 85), l: V3(0, 0, 0) }; },
+      on: () => { TV.title(E.icon, this.name, eventSub(), 3300); Audio2.cheer(0.6); World.excite(0.5); } }];
+    lanes.forEach(p => {
+      const o = this.ptAt(-3, TR.laneZ(p.lane)), fx = Math.sin(o.a), fz = Math.cos(o.a), ax = o.x, az = o.z, d = ctx.isLocalHuman(p) ? 1.5 : 0.9;
+      shots.push({ d, fov: 30, p0: V3(ax + fx * 3.9 - fz * 0.9, 1.5, az + fz * 3.9 + fx * 0.9), p1: V3(ax + fx * 3.1 - fz * 0.6, 1.45, az + fz * 3.1 + fx * 0.6), l0: V3(ax, 1.35, az), l1: V3(ax, 1.4, az),
+        on: () => { this.introP = p; TV.lower(pFlag(p), p.name, `Lane ${p.lane + 1} · ${pCode(p)}${p.cpu ? '' : ' · ' + pTag(p)}`); } });
+    });
+    const c = this.ptAt(10, TR.R1 - 10), l = this.ptAt(-2, TR.laneZ(3.5));
+    shots.push({ d: 3.6, fov: [50, 46], p0: V3(c.x, 7, c.z), p1: V3(c.x, 5, c.z), l0: V3(l.x, 0.8, l.z), l1: V3(l.x, 0.8, l.z),
+      on: () => { this.introP = null; TV.hideLower(); TV.table(E.icon, this.name, 'Start list' + (this.stamina ? ' · save energy for the last 100 m' : ''), [{ h: 'LANE', cls: 'num' }], lanes.map(p => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [p.lane + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
+    Cine.play(shots, () => { this.introP = null; TV.hideBanner(); if (ctx.isHost()) this.hostGo(); else if (this.phase === 'intro') this.startCam(false); });
   }
   introCine() {
     const ctx = this.ctx, sx = this.startX, E = EVENTS[this.kind], lanes = this.parts.slice().sort((a, b) => a.lane - b.lane);
@@ -189,7 +213,7 @@ class RaceEv {
   part(id) { return this.parts.find(p => p.id === id); }
   resetRunners() {
     this.parts.forEach(p => {
-      const r = p.r; Object.assign(r, { x: 0, v: 0, fin: null, react: null, air: -1, tox: 0, hh: 0 }); rhyReset(r);
+      const r = p.r; Object.assign(r, { E: 1, x: 0, v: 0, fin: null, react: null, air: -1, tox: 0, hh: 0 }); rhyReset(r);
       r.st = r.dq ? 'dq' : 'idle';
     });
     if (this.hState) { this.hState.fill(0); this.hDirty = true; }
@@ -198,7 +222,7 @@ class RaceEv {
     this.phase = 'marks'; this.seqT = 0; this.gunAt = 2.6 + delay; this.raceT = 0; this.photoTaken = false;
     this.parts.forEach(p => { if (!p.r.dq) p.r.st = 'marks'; if (p.brain) { p.brain.fs = this.rnd() < 0.03 * (1 - p.skill); p.brain.react = 0.12 + this.rnd() * 0.12 * (1.4 - p.skill); } });
     this.ctx.hud.big('', 'Tap your key in rhythm. Keep the needle in the green!', 2400); TV.pop('ON YOUR MARKS', 'small', 1700); Audio2.say('On your marks');
-    World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
+    if (this.oval) this.startCam(false); else World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
     World.excite(0.12); this.ctx.hud.clock('0.00');
   }
   input(p, kind, down, ts) {
@@ -223,16 +247,17 @@ class RaceEv {
     if (this.phase === 'fs') { this.parts.forEach(p => { p.ath.blendTo(p.r.dq ? POSES.sad : POSES.stand, dt, 4); p.ath.g.position.y = 0; }); return; }
     if (this.phase === 'marks' || this.phase === 'set') {
       this.seqT += dt;
-      if (this.phase === 'marks' && this.seqT >= 2.6) { this.phase = 'set'; TV.pop('SET', 'gold', 1100); Audio2.say('Set'); World.camTo(V3(this.startX + 7, 1.0, TR.laneZ(5) + 2), V3(this.startX - 0.6, 0.5, TR.laneZ(3.5)), 0.8, 38); }
+      if (this.phase === 'marks' && this.seqT >= 2.6) { this.phase = 'set'; TV.pop('SET', 'gold', 1100); Audio2.say('Set'); if (!this.oval) World.camTo(V3(this.startX + 7, 1.0, TR.laneZ(5) + 2), V3(this.startX - 0.6, 0.5, TR.laneZ(3.5)), 0.8, 38); }
       if (this.phase === 'set' && this.seqT >= this.gunAt) {
         this.phase = 'run'; this.raceT = this.seqT - this.gunAt; Audio2.gun(); TV.pop('GO!', 'green', 800); World.whiteFlash(0.25); World.excite(0.5);
         this.parts.forEach(p => { if (p.brain) p.brain.reset(p.brain.react); });
       }
       this.parts.forEach(p => {
         const r = p.r;
-        if (r.dq) { p.ath.g.position.set(this.startX - 4, 0, TR.laneZ(p.lane) + 0.2); p.ath.blendTo(POSES.sad, dt, 4); return; }
+        if (r.dq) { this.place(p, -4); p.ath.g.position.y = 0; p.ath.blendTo(POSES.sad, dt, 4); return; }
         const crouch = this.phase === 'marks' ? (this.seqT < 1.0 ? POSES.stand : POSES.marks) : POSES.set;
-        p.ath.g.position.x += ((this.startX - 0.35) - p.ath.g.position.x) * Math.min(1, dt * 3); p.ath.g.position.y = 0;
+        if (this.oval) this.place(p, -0.35); else p.ath.g.position.x += ((this.startX - 0.35) - p.ath.g.position.x) * Math.min(1, dt * 3);
+        p.ath.g.position.y = 0;
         p.ath.blendTo(crouch, dt, this.phase === 'set' ? 7 : 4);
         if (p.brain && ctx.isOwner(p) && this.phase === 'set' && p.brain.fs && this.seqT > this.gunAt - 0.25) { p.brain.fs = false; ctx.send({ t: 'fs', pid: p.id }); }
       });
@@ -258,7 +283,15 @@ class RaceEv {
           r.needle = r.st === 'done' ? 0 : rhyNeedle(r, this.raceT);
           if (r.st === 'done') { r.v = Math.max(0, r.v - dt * 3.2); }
           else if (r.air >= 0) { r.v *= Math.exp(-0.04 * dt); }
-          else { const res = rhySpeed(r, r.needle, this.vmax, dt); if (res.ev === 'stumble') this.stumbleFx(p); }
+          else {
+            let vm = this.vmax;
+            if (this.stamina) {
+              if (p.brain) p.brain.k = r.x < this.dist - 110 ? 0.88 : 1.07;
+              r.E = Math.max(0, r.E - dt * (0.016 + 0.062 * clamp((r.needle - RHY.G0) / (RHY.G1 - RHY.G0), 0, 1.3)));
+              vm *= 0.7 + 0.3 * Math.min(1, r.E * 3.5);
+            }
+            const res = rhySpeed(r, r.needle, vm, dt); if (res.ev === 'stumble') this.stumbleFx(p);
+          }
           r.x += r.v * dt;
           if (r.air >= 0 && r.x - r.tox >= 3.3) r.air = -1;
           if (this.hurdles && r.st !== 'done') this.hurdleCheck(p, prevX);
@@ -279,7 +312,7 @@ class RaceEv {
       // crossing detection for the photo (uses what this client sees)
       if (!this.photoTaken && prevX < this.dist && r.x >= this.dist) { this.photoTaken = true; this.rec.mark('fin'); this.firstP = p; World.whiteFlash(0.35); this.photoX = TR.FIN; this.needPhoto = true; World.excite(0.95); Audio2.cheer(1.2); }
       // animate
-      ath.g.position.x = this.startX + r.x - 0.2;
+      this.place(p, r.x - 0.2);
       const air = r.air >= 0 ? (r.x - r.tox) / 3.3 : -1;
       if (air >= 0) { ath.blendTo(POSES.hurdle, dt, 14); ath.g.position.y = Math.sin(Math.PI * clamp(air, 0, 1)) * 0.42; }
       else if (r.stumble > 0) { ath.run(dt, Math.max(r.v, 2), 0.4); ath.blendTo(POSES.stumble, dt, 6); ath.g.position.y = 0; }
@@ -299,17 +332,24 @@ class RaceEv {
         c.needle(r.needle);
         c.speed((r.v * 3.6).toFixed(0) + ' km/h');
         const n = r.needle;
-        c.status(r.st === 'done' ? `<b>FINISHED ${r.fin.toFixed(2)}s</b>` : r.stumble > 0 ? '<b style="color:#ff7070">STUMBLE!</b>' : r.react === null ? 'Tap to start!' : n < RHY.G0 ? 'Faster!' : n > RHY.G1 ? '<b style="color:#ff7070">Too fast! Ease off</b>' : '<b style="color:#4ce07b">Perfect rhythm</b>');
+        if (this.stamina) c.bar(r.E);
+        c.status(this.stamina && r.st === 'run' && r.E < 0.3 ? '<b style="color:#ff7070">Out of energy!</b>' : this.stamina && r.st === 'run' && r.x < this.dist - 110 && n > (RHY.G0 + RHY.G1) / 2 ? 'Steady - stay <b>low in the green</b> to save energy' : r.st === 'done' ? `<b>FINISHED ${r.fin.toFixed(2)}s</b>` : r.stumble > 0 ? '<b style="color:#ff7070">STUMBLE!</b>' : r.react === null ? 'Tap to start!' : n < RHY.G0 ? 'Faster!' : n > RHY.G1 ? '<b style="color:#ff7070">Too fast! Ease off</b>' : '<b style="color:#4ce07b">Perfect rhythm</b>');
       }
     });
     if (this.hurdles && this.hDirty) this.drawHurdles();
     // camera: follow the local humans, else the leader
     const fx = nH ? sumX / nH : (lead ? lead.r.x : 0);
     const cx = this.startX + Math.min(fx, this.dist + 6), lz = TR.laneZ(3.5);
-    Crew.track(cx - 1, dt);
     const T = this.raceT, done = lead && lead.r.fin != null;
-    if (T < 1.3) World.camTo(V3(this.startX - 6, 1.3, lz + 0.4), V3(cx + 6, 0.8, lz), 3, 40);
-    else if (!done && lead && T > 4.6 && T < 6.6 && lead.r.x - fx < 4) { const lx = this.startX + lead.r.x; World.camTo(V3(lx + 32, 3.0, lz), V3(lx - 1, 0.9, lz), 5, 16); }
+    if (this.oval && this.dist - fx > 70) {
+      // follow the focus runner from the infield side
+      const fp = this.parts.find(q => ctx.isLocalHuman(q) && !q.r.dq) || lead, o = this.ptAt(fp ? fp.r.x : fx, TR.laneZ(fp ? fp.lane : 3.5));
+      const fwx = Math.sin(o.a), fwz = Math.cos(o.a), inx = fwz, inz = -fwx;
+      World.camTo(V3(o.x + inx * 7 - fwx * 6, 2.8, o.z + inz * 7 - fwz * 6), V3(o.x + fwx * 6 - inx * 2, 1.0, o.z + fwz * 6 - inz * 2), 3.5, 50);
+    }
+    else if (this.oval) { const x = TR.FIN - (this.dist - Math.min(fx, this.dist + 6)); Crew.track(x - 1, dt); World.camTo(V3(x - 2.5, 2.3, TR.R1 - 7.5), V3(x + 4.5, 1.0, lz), 4, 44); }
+    else if ((Crew.track(cx - 1, dt), T < 1.3)) World.camTo(V3(this.startX - 6, 1.3, lz + 0.4), V3(cx + 6, 0.8, lz), 3, 40);
+    else if (!done && lead && this.dist <= 110 && T > 4.6 && T < 6.6 && lead.r.x - fx < 4) { const lx = this.startX + lead.r.x; World.camTo(V3(lx + 32, 3.0, lz), V3(lx - 1, 0.9, lz), 5, 16); }
     else World.camTo(V3(cx - 2.5, 2.3, TR.R1 - 7.5), V3(cx + 4.5, 1.0, lz), 4, 44);
     // side ranking
     if ((this.t * 10 | 0) !== this._sideT) {
@@ -318,7 +358,7 @@ class RaceEv {
       ctx.hud.side(sorted.map(p => ({ color: p.color, name: p.name, val: p.r.dq ? 'DQ' : p.r.fin != null ? p.r.fin.toFixed(2) : (p.r.v * 3.6).toFixed(0) + ' km/h' })));
     }
     // host timeout
-    if (ctx.isHost() && this.raceT > 32 && !this.ended) this.checkEnd(true);
+    if (ctx.isHost() && this.raceT > 16 + this.dist * 0.16 && !this.ended) this.checkEnd(true);
   }
   stumbleFx(p) { if (this.ctx.isLocalHuman(p)) { const c = this.cards.get(p.id); c && c.flash(); TV.pop('STUMBLE!', 'red small', 1000); p.r.locked = false; } Audio2.ooh(); World.excite(0.5); }
   hurdleCheck(p, prevX) {
@@ -429,7 +469,7 @@ class TurnEv {
   tickRec(dt) { this.recT = (this.recT || 0) + dt; if (this.rec && this.recT >= 1 / 60) { this.rec.tick(this.recT); this.recT = 0; } }
   timeoutHud() {
     const p = this.active; if (!p || !this.ctx.isLocalHuman(p) || this.attemptDone) { TV.counter(null); return; }
-    const left = 30 - this.tt; TV.counter(left < 10 ? 'Timeout in ' + Math.max(0, Math.ceil(left)) : null);
+    const left = (this.turnLimit || 30000) / 1000 - this.tt; TV.counter(left < 10 ? 'Timeout in ' + Math.max(0, Math.ceil(left)) : null);
   }
   startTurn(m) {
     const p = this.part(m.pid); if (!p) return;
@@ -441,7 +481,7 @@ class TurnEv {
     this.ctx.setSkippable(p.cpu && Net.host);
     this.beginAttempt(p, m);
     this.refreshSide();
-    if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, 30000); }
+    if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, this.turnLimit || 30000); }
   }
   refreshSide() { this.ctx.hud.side(this.parts.map(p => ({ color: p.color, name: p.name, val: this.sideVal(p), act: p === this.active }))); }
   dispose() { this.dead = true; clearTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => World.scene.remove(o)); }

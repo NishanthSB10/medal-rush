@@ -172,7 +172,7 @@ function tvResults(m, E, key, evParts, tags, fmtV) {
   const spec = id => G.sess.parts.find(p => p.id === id) || { name: '?' };
   const pp = id => evParts.find(p => p.id === id) || {};
   let cols, cells;
-  if (key === 'sprint' || key === 'hurdles') { cols = [{ h: 'REACT', cls: 'num', w: 60 }, { h: 'TIME', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.react != null ? r.react.toFixed(3) : '', r.val != null ? fmtV(r).replace(' s', '') : r.note, r.pts || 0]; }
+  if (E.unit === 's') { cols = [{ h: 'REACT', cls: 'num', w: 60 }, { h: 'TIME', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.react != null ? r.react.toFixed(3) : '', r.val != null ? fmtV(r).replace(' s', '') : r.note, r.pts || 0]; }
   else if (key === 'lifting') { cols = [{ h: 'MISSES', cls: 'num', w: 60 }, { h: 'BEST', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.att || '', r.val != null ? r.val + ' kg' : r.note, r.pts || 0]; }
   else if (E.tv) { cols = E.tv.cols; cells = r => E.tv.cells(r); }
   else { cols = [{ h: '1', cls: 'num', w: 54 }, { h: '2', cls: 'num', w: 54 }, { h: '3', cls: 'num', w: 54 }, { h: 'BEST', cls: 'tot', w: 64 }, { h: 'PTS', cls: 'num', w: 36 }]; cells = r => { const a = pp(r.pid).att || []; return [0, 1, 2].map(i => a[i] == null ? (i < a.length ? 'X' : '-') : a[i].toFixed(2)).concat([r.val != null ? r.val.toFixed(2) : r.note, r.pts || 0]); }; }
