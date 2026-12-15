@@ -188,7 +188,7 @@ class RaceEv {
     }, done);
   }
   msg(m) {
-    if (m.t === 'go') { Cine.end(false); TV.clear(); this.beginSeq(m.d); }
+    if (m.t === 'go') { if (this.ctx.isHost()) this.lastMsg = m; if (this.went) return; this.went = true; Cine.end(false); TV.clear(); this.beginSeq(m.d); }
     else if (m.t === 'fs' && this.ctx.isHost()) {
       if (this.fsLock || this.phase === 'run' && this.raceT > 0.6) return;
       const p = this.part(m.pid); if (!p || p.r.dq) return;
@@ -211,6 +211,7 @@ class RaceEv {
     }
   }
   part(id) { return this.parts.find(p => p.id === id); }
+  catchUp(m) { if (m.t === 'go' && !this.went) { m.ei = G.sess.idx; G.ev.msg(m); } }
   resetRunners() {
     this.parts.forEach(p => {
       const r = p.r; Object.assign(r, { E: 1, x: 0, v: 0, fin: null, react: null, air: -1, tox: 0, hh: 0 }); rhyReset(r);
@@ -436,8 +437,11 @@ class TurnEv {
       this.ctx.send(Object.assign({ t: 'att', pid: p.id, n: nx.n, kg: nx.kg, skip: 1 }, this.quickAtt(p, nx)));
       this.skipT = setTimeout(() => this.hostNext(), 450); return;
     }
-    this.ctx.send(Object.assign({ t: 'turn' }, nx));
+    this.seq = (this.seq || 0) + 1;
+    this.ctx.send(Object.assign({ t: 'turn', seq: this.seq }, nx));
   }
+  /* a guest that missed a turn message while reconnecting picks it up from the host heartbeat */
+  catchUp(m) { if (m.t === 'turn' && m.seq > (this.seq || 0) && !(this.part(m.pid) || {})._done?.has(m.n)) { m.ei = G.sess.idx; G.ev.msg(m); } }
   /* skip the bot attempt that is playing right now */
   skipNow() {
     const p = this.active; if (!this.ctx.isHost() || !p || !p.cpu || this.attemptDone) return;
@@ -473,6 +477,8 @@ class TurnEv {
   }
   startTurn(m) {
     const p = this.part(m.pid); if (!p) return;
+    if (m.seq != null) { if (m.seq <= (this.seqSeen || 0)) return; this.seqSeen = this.seq = m.seq; }
+    if (this.ctx.isHost()) this.lastMsg = m;
     Cine.end(false); Replay.stop(false); TV.counter(null); this.attemptDone = false;
     this.active = p; this.turnN = m.n; this.tt = 0;
     if (this.card) { this.card.remove(); this.card = null; }

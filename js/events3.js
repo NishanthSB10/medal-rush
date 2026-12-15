@@ -361,12 +361,13 @@ class ClimbEv {
     ];
     Cine.play(shots, () => { TV.hideBanner(); if (ctx.isHost()) this.hostGo(); });
   }
+  catchUp(m) { if (m.t === 'go' && this.phase === 'intro') { m.ei = G.sess.idx; G.ev.msg(m); } }
   laneX(p) { return this.C.x0 + this.C.dx * p.lane; }
   camWide() { const C = this.C, cx = C.x0 + C.dx * (this.parts.length - 1) / 2; World.camTo(V3(cx, 4.5, C.z + 21), V3(cx, 6, C.z), 2, 50); }
   part(id) { return this.parts.find(p => p.id === id); }
   hostGo() { if (this.dead || this.phase !== 'intro') return; this.ctx.send({ t: 'go', d: 0 }); }
   msg(m) {
-    if (m.t === 'go') { Cine.end(false); TV.clear(); this.phase = 'count'; this.cT = 0; this.beeps = 0; this.ctx.hud.big('', 'Tap in rhythm to climb · press ACTION at the yellow holds!', 2600); this.camWide(); }
+    if (m.t === 'go') { if (this.ctx.isHost()) this.lastMsg = m; if (this.phase !== 'intro') return; Cine.end(false); TV.clear(); this.phase = 'count'; this.cT = 0; this.beeps = 0; this.ctx.hud.big('', 'Tap in rhythm to climb · press ACTION at the yellow holds!', 2600); this.camWide(); }
     else if (m.t === 'done') { const p = this.part(m.pid); if (!p) return; if (!this.ctx.isOwner(p)) { p.r.fin = m.time; p.r.st = 'done'; this.pad(p); } if (this.ctx.isHost()) this.checkEnd(); }
     else if (m.t === 'ex' && m.k === 'slip') { const p = this.part(m.pid); if (p && !this.ctx.isOwner(p)) { p.r.slip = 0.7; Audio2.ooh(); } }
   }

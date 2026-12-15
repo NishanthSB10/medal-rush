@@ -71,7 +71,7 @@ const Net = (() => {
     every, wake,
     get online() { return N.online; }, get host() { return N.host; }, get code() { return N.code; }, get myId() { return N.myId; },
     get brokersUp() { return N.up; },
-    set onMsg(f) { N.onMsg = f; }, set onStatus(f) { N.onStatus = f; },
+    set onMsg(f) { N.onMsg = f; }, get onMsg() { return N.onMsg; }, set onStatus(f) { N.onStatus = f; },
     genCode,
     startLocal() { this.leave(); N.online = false; N.host = true; },
     async hostRoom() { this.leave(); N.online = true; N.host = true; N.code = genCode(); await connectAll(); return N.code; },

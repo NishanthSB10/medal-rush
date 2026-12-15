@@ -48,7 +48,13 @@ const ctx = {
   isOwner: p => p.owner === Net.myId,
   isHost: () => Net.host,
   isLocalHuman: p => p.owner === Net.myId && !p.cpu,
-  send: m => Net.send(m),
+  send: m => {
+    // tag event traffic with the event index so late copies never leak into the next event
+    if (G.sess) m.ei = G.sess.idx;
+    Net.send(m);
+    // a score or finish that is lost in a network blip would cost the player the attempt: send it again (handlers ignore repeats)
+    if (Net.online && (m.t === 'att' || m.t === 'done')) [1500, 4000, 9000].forEach(d => setTimeout(() => { if (G.ev && G.sess && G.sess.idx === m.ei) Net.send(m); }, d));
+  },
   keyName(p, kind) { const k = KEYSETS[p.ks || 0]; return `<kbd>${kind === 'tap' ? k.lt : k.la}</kbd>`; },
   keysHint(p, act) { const k = KEYSETS[p.ks || 0]; return `TAP <kbd>${k.lt}</kbd>${(p.ks || 0) === 0 ? ' / <kbd>Space</kbd>' : ''}${act ? ` &nbsp; ${act} <kbd>${k.la}</kbd>` : ''}`; },
   setSkippable(b) { $('skipBtn').classList.toggle('hidden', !b); if (!b) G.timeScale = 1; },
@@ -264,6 +270,7 @@ Net.onMsg = m => {
     case 'bye': if (Net.host) { G.lobby.players = G.lobby.players.filter(p => p.id !== m.f); pushLobby(); } return;
     case 'hostgone': if (!Net.host) { leaveOnline('The host closed the room.'); } return;
   }
+  if (m.ei != null && G.sess && m.ei !== G.sess.idx) return;
   if (G.ev && (m.t === 'go' || m.t === 'restart' || m.t === 'turn' || m.t === 'rel' || m.t === 'att' || m.t === 'done' || m.t === 'fs' || m.t === 'ex')) {
     if (['go', 'restart', 'turn'].includes(m.t) && !fromHost(m)) return;
     G.ev.msg(m);
@@ -290,7 +297,7 @@ async function hostOnline() {
   history.replaceState(null, '', '?room=' + Net.code);
   show('lobby'); renderLobby(); pushLobby();
 }
-function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey() }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
+function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey(), cur: G.stage === 'ev' && G.ev && G.ev.lastMsg ? G.ev.lastMsg : null }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
 function lobbyHello(m) {
   G.lobby.seen.set(m.f, performance.now());
   if (!G.lobby.players.find(p => p.id === m.f)) {
@@ -327,6 +334,8 @@ function lobbyUpdate(m) {
   if (!G.joined && G.lobby.players.some(p => p.id === Net.myId)) { G.joined = true; $('netErr').textContent = ''; if (!G.wasJoined && !G.sess) show('lobby'); toast((G.wasJoined ? 'Back in room ' : 'Joined room ') + Net.code); G.wasJoined = true; }
   else if (G.joined && !G.lobby.players.some(p => p.id === Net.myId)) G.joined = false;   // the host dropped us: the next ping re-joins
   // missed a "next event" / "results" message while asleep? ask the host to re-send it
+  // missed the start of a race or whose turn it is? the host repeats it in every heartbeat
+  if (m.cur && G.ev && m.sk === syncKey() && G.ev.catchUp) G.ev.catchUp(m.cur);
   if (m.sk && m.sk !== syncKey() && G.wasJoined) { if (++G.syncAsk >= 2) { G.syncAsk = 0; Net.send({ t: 'sync?' }, { local: false }); } } else G.syncAsk = 0;
   if (G.screen === 'lobby') renderLobby();
 }
