@@ -1,6 +1,6 @@
 # Medal Rush: Track & Field Party
 
-A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and five events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN.
+A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and twelve events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN.
 
 ## Events
 | Event | Controls |
@@ -10,8 +10,15 @@ A 3D browser athletics party game for playing with friends. It has a full stadiu
 | **Long Jump** | Rhythm run-up. **Hold ACTION** near the board to raise the angle, then release at about 22°. Releasing past the board is a foul. 3 attempts; your best counts. |
 | **Javelin** | Rhythm run-up. **Hold ACTION** to draw back, then release at about 36°. A throw that is too flat (under 9°) or past the line is a foul. 3 attempts. |
 | **Weightlifting** | Clean & jerk with the weight rising every round: **PULL** (tap fast), **CATCH** (time ACTION in the green), **STAND** (tap fast), **JERK** (timing), **HOLD** (balance with TAP ◀ ▶ ACTION). Two misses and you are out. |
+| **Triple Jump** | Long-jump run-up and take-off at about 16°, then press **ACTION** as each foot lands for the hop and the step. Good contacts keep your speed. |
+| **High Jump** | Short rhythm run-up, then **ACTION** on the take-off mark. The bar rises after each round; 3 tries per height, fewest misses breaks ties. |
+| **Pole Vault** | Long rhythm run-up carrying the pole, **ACTION** on the mark to plant it. Same rising-bar rules as the high jump. |
+| **Shot Put** | **Mash TAP** for power, then press **ACTION** when the swinging angle needle is near 40°. |
+| **Discus** | **Tap in rhythm** to spin, then **ACTION** at about 36°. Too flat or too steep lands out of the sector. |
+| **Hammer Throw** | Like the discus, with a longer spin; release at about 42°. |
+| **Archery** | **TAP** to draw, **ACTION** to loose while the sight sways. The wind pushes the arrow, so loose while the sight is upwind of the gold. 3 arrows. |
 
-**Full Games** runs all 5 events. Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
+Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day** and **Grand Games** (all 12). Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
 
 Runners are locked in their own lanes. Every event ends with a medal ceremony on the podium (with confetti). Each device keeps leaderboards per event.
 
@@ -21,8 +28,8 @@ Runners are locked in their own lanes. Every event ends with a medal ceremony on
   - P2: `K` / `L`
   - P3: `V` / `B`
   - P4: `←` / `→`
-  - Field events and weightlifting take turns. Press `Esc` to fast-forward CPU turns.
-- **Online private rooms:** one player clicks *Create private room* and shares the code or invite link (`?room=CODE`). Room traffic is relayed through free public MQTT brokers over secure WebSockets (HiveMQ, EMQX, shiftr.io), so it works on mobile data and strict Wi-Fi. No server is needed.
+  - Field events and weightlifting take turns. Press `Esc` (or the menu's *Bot turns: skip*) to skip CPU turns; friends' turns always play out.
+- **Online private rooms:** one player clicks *Create private room* and shares the code or invite link (`?room=CODE`). Room traffic is relayed through free public MQTT brokers over secure WebSockets (HiveMQ, EMQX, shiftr.io), so it works on mobile data and strict Wi-Fi. No server is needed. Players who lock their phone or switch apps stay in the room: they reconnect and catch up to the current event when they come back.
 - **Phones:** on-screen TAP / ACTION buttons appear on touch screens.
 - **CPU athletes:** add 0–7 to fill the lanes.
 

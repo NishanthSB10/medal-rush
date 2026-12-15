@@ -83,17 +83,31 @@ function hostStartSession(program) {
   const humans = Net.online ? G.lobby.players.map(p => ({ name: p.name, color: p.color, owner: p.id, ks: 0 })) : G.locals.map((l, i) => ({ name: l.name, color: l.color, owner: Net.myId, ks: i }));
   const cpuN = Net.online ? +$('cpuN2').value : G.cpuN;
   const specs = makeSpecs(humans, Math.max(0, Math.min(cpuN, 8 - humans.length)));
-  Net.send({ t: 'sess', parts: specs, program });
+  Net.send({ t: 'sess', id: Math.random().toString(36).slice(2, 8), parts: specs, program });
   setTimeout(() => Net.send({ t: 'ev', i: 0, seed: (Math.random() * 1e9) | 0 }), 150);
 }
+/* every client tracks where the session is (sess id / event / stage); the host
+   advertises its key in each heartbeat and re-sends what a guest missed */
+function syncKey() { return G.sess ? G.sess.id + '/' + G.sess.idx + '/' + G.stage : 'none'; }
+function keepCrit(k, m) { if (Net.host) { if (k === 'sess') G.crit = { sess: m }; else if (G.crit) G.crit[k] = m; } }
+function onSync(m) {
+  G.syncAsk = 0;
+  if (!m.sess || m.stage === 'menu') { if (G.sess) backToMenu(); return; }
+  if (!G.sess || G.sess.id !== m.sess.id) onSess(m.sess);
+  if (m.ev && (G.sess.idx !== m.ev.i || G.stage === 'sess')) onEv(m.ev);
+  if ((m.stage === 'res' || m.stage === 'final') && m.res && G.stage === 'ev') onRes(m.res);
+  if (m.stage === 'final' && !G.sess.final) onFinal();
+}
 function onSess(m) {
+  keepCrit('sess', m); G.stage = 'sess';
   endEvent(); G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
-  G.sess = { parts: m.parts, program: m.program, idx: -1, pts: {}, results: [], medals: {} };
+  G.sess = { id: m.id || 'x', parts: m.parts, program: m.program, idx: -1, pts: {}, results: [], medals: {} };
   m.parts.forEach(s => { G.sess.pts[s.id] = 0; G.athletes.set(s.id, buildAthlete(s)); });
   menuDecor(false);
 }
 function onEv(m) {
   if (!G.sess) return;
+  keepCrit('ev', m); if (G.crit) G.crit.res = null; G.stage = 'ev';
   endEvent(); G.finished = false;
   G.sess.idx = m.i; const key = G.sess.program[m.i];
   G.parts = G.sess.parts.map(s => Object.assign({}, s, { ath: G.athletes.get(s.id) }));
@@ -109,7 +123,8 @@ function endEvent() { Cine.end(false); Replay.stop(false); TV.clear(); if (G.ev)
 
 /* ---------------- results, podium, leaderboards ---------------- */
 function onRes(m) {
-  if (!G.sess || !G.ev) return;
+  if (!G.sess || !G.ev || G.stage !== 'ev') return;
+  keepCrit('res', m); G.stage = 'res';
   const key = m.ev, E = EVENTS[key];
   const photo = G.ev.photoInfo ? G.ev.photoInfo() : null;
   G.sess.results.push(m);
@@ -159,6 +174,7 @@ function tvResults(m, E, key, evParts, tags, fmtV) {
   let cols, cells;
   if (key === 'sprint' || key === 'hurdles') { cols = [{ h: 'REACT', cls: 'num', w: 60 }, { h: 'TIME', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.react != null ? r.react.toFixed(3) : '', r.val != null ? fmtV(r).replace(' s', '') : r.note, r.pts || 0]; }
   else if (key === 'lifting') { cols = [{ h: 'MISSES', cls: 'num', w: 60 }, { h: 'BEST', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }]; cells = r => [r.att || '', r.val != null ? r.val + ' kg' : r.note, r.pts || 0]; }
+  else if (E.tv) { cols = E.tv.cols; cells = r => E.tv.cells(r); }
   else { cols = [{ h: '1', cls: 'num', w: 54 }, { h: '2', cls: 'num', w: 54 }, { h: '3', cls: 'num', w: 54 }, { h: 'BEST', cls: 'tot', w: 64 }, { h: 'PTS', cls: 'num', w: 36 }]; cells = r => { const a = pp(r.pid).att || []; return [0, 1, 2].map(i => a[i] == null ? (i < a.length ? 'X' : '-') : a[i].toFixed(2)).concat([r.val != null ? r.val.toFixed(2) : r.note, r.pts || 0]); }; }
   const resRows = m.rows.map(r => { const s = spec(r.pid); return { rank: r.rank && r.rank <= 3 ? `<span class="md m${r.rank}">${r.rank}</span>` : (r.rank || '-'), name: s.name, flag: pFlag(s), code: pCode(s), cells: cells(r), me: s.owner === Net.myId && !s.cpu, tags: pTags(s).concat(tags[r.pid] ? [tags[r.pid]] : []) }; });
   const showRes = () => TV.table(E.icon, E.name, 'Results', cols, resRows);
@@ -203,6 +219,8 @@ function ceremony(top) {
   Cine.play(shots, () => { G.cer && (G.cer.cine = false); TV.hideLower(); });
 }
 function onFinal() {
+  if (!G.sess || G.sess.final) return;
+  G.stage = 'final';
   const st = standings();
   $('resTitle').textContent = 'Final standings - Medal Rush Games';
   $('photo').classList.add('hidden'); $('photoCap').textContent = '';
@@ -221,6 +239,7 @@ function hostContinue() {
   else Net.send({ t: 'menu' });
 }
 function backToMenu() {
+  G.stage = 'menu'; G.crit = null;
   endEvent(); clearInterval(G.tvCycle); G.sess = null; G.cer = null; World.conf.stop();
   G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
   menuDecor(true);
@@ -238,12 +257,14 @@ Net.onMsg = m => {
     case 'final': if (fromHost(m)) onFinal(); return;
     case 'menu': if (fromHost(m)) backToMenu(); return;
     case 'hello': if (Net.host && Net.online) lobbyHello(m); return;
-    case 'ping': if (Net.host) G.lobby.seen.set(m.f, performance.now()); return;
+    case 'ping': if (Net.host && Net.online) { G.lobby.seen.set(m.f, performance.now()); if (!G.lobby.players.find(p => p.id === m.f) && m.name) lobbyHello(m); } return;
     case 'lobby': if (!Net.host) lobbyUpdate(m); return;
+    case 'sync?': if (Net.host && Net.online) { const c = G.crit || {}; Net.send({ t: 'sync', to: m.f, stage: G.sess ? G.stage : 'menu', sess: G.sess ? c.sess : null, ev: c.ev || null, res: c.res || null }, { local: false }); } return;
+    case 'sync': if (!Net.host && m.to === Net.myId && fromHost(m)) onSync(m); return;
     case 'bye': if (Net.host) { G.lobby.players = G.lobby.players.filter(p => p.id !== m.f); pushLobby(); } return;
     case 'hostgone': if (!Net.host) { leaveOnline('The host closed the room.'); } return;
   }
-  if (G.ev && (m.t === 'go' || m.t === 'restart' || m.t === 'turn' || m.t === 'rel' || m.t === 'att' || m.t === 'done' || m.t === 'fs')) {
+  if (G.ev && (m.t === 'go' || m.t === 'restart' || m.t === 'turn' || m.t === 'rel' || m.t === 'att' || m.t === 'done' || m.t === 'fs' || m.t === 'ex')) {
     if (['go', 'restart', 'turn'].includes(m.t) && !fromHost(m)) return;
     G.ev.msg(m);
   }
@@ -258,17 +279,18 @@ async function hostOnline() {
   try { await Net.hostRoom(); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
   G.lobby = { players: [{ id: Net.myId, name: myName(), color: myColor() }], seen: new Map(), hostId: Net.myId, iv: 0 };
   $('netErr').textContent = '';
-  G.lobby.iv = setInterval(() => {
-    const now = performance.now();
+  G.lobby.iv = Net.every(() => {
+    // players whose phone slept or who switched apps get a long grace period; a closed tab sends 'bye'
+    const now = performance.now(), grace = G.sess ? 150000 : 60000;
     const before = G.lobby.players.length;
-    G.lobby.players = G.lobby.players.filter(p => p.id === Net.myId || now - (G.lobby.seen.get(p.id) || now) < 16000);
+    G.lobby.players = G.lobby.players.filter(p => p.id === Net.myId || now - (G.lobby.seen.get(p.id) || now) < grace);
     if (G.lobby.players.length !== before) toast('A player left the room');
     pushLobby();
   }, 2000);
   history.replaceState(null, '', '?room=' + Net.code);
   show('lobby'); renderLobby(); pushLobby();
 }
-function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cpu: +$('cpuN2').value, busy: !!G.sess }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
+function pushLobby() { if (Net.host && Net.online) Net.send({ t: 'lobby', players: G.lobby.players, code: Net.code, pick: G.pick, cpu: +$('cpuN2').value, busy: !!G.sess, sk: syncKey() }, { local: false }); if (G.screen === 'lobby') renderLobby(); }
 function lobbyHello(m) {
   G.lobby.seen.set(m.f, performance.now());
   if (!G.lobby.players.find(p => p.id === m.f)) {
@@ -282,32 +304,38 @@ async function joinOnline(code) {
   code = (code || '').trim().toUpperCase(); if (code.length < 4) { $('netErr').textContent = 'Enter the room code your friend shared.'; return; }
   $('netErr').textContent = 'Joining room ' + code + '…';
   try { await Net.joinRoom(code); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
-  G.lobby = { players: [], seen: new Map(), hostId: null, iv: 0 }; G.joined = false;
+  G.lobby = { players: [], seen: new Map(), hostId: null, iv: 0 }; G.joined = false; G.wasJoined = false; G.syncAsk = 0;
   const t0 = performance.now();
-  G.lobby.iv = setInterval(() => {
-    if (!G.joined) {
+  G.lobby.iv = Net.every(() => {
+    if (!G.joined && !G.wasJoined) {
       Net.send({ t: 'hello', name: myName(), color: myColor() }, { local: false });
       if (performance.now() - t0 > 20000) { leaveOnline('Room ' + code + ' was not found. Check the code, or ask your friend to create a new room.'); }
     } else {
-      Net.send({ t: 'ping' }, { local: false });
-      if (performance.now() - G.lastHost > 20000) leaveOnline('Lost the connection to the host.');
+      // ping doubles as a re-join if the host dropped us
+      Net.send({ t: 'ping', name: myName(), color: myColor() }, { local: false });
+      const quiet = performance.now() - G.lastHost;
+      if (quiet > 6000) { Net.wake(); netBanner('Reconnecting to the host…'); }
+      if (quiet > 120000) leaveOnline('Lost the connection to the host.');
     }
   }, 1500);
   history.replaceState(null, '', '?room=' + code);
 }
 function lobbyUpdate(m) {
   if (G.lobby.hostId && G.lobby.hostId !== m.f) return;
-  G.lobby.hostId = m.f; G.lastHost = performance.now();
+  G.lobby.hostId = m.f; G.lastHost = performance.now(); netBanner(null);
   G.lobby.players = m.players || []; G.lobby.pick = m.pick; G.lobby.cpu = m.cpu; G.lobby.busy = m.busy;
-  if (!G.joined && G.lobby.players.some(p => p.id === Net.myId)) { G.joined = true; $('netErr').textContent = ''; show('lobby'); toast('Joined room ' + Net.code); }
+  if (!G.joined && G.lobby.players.some(p => p.id === Net.myId)) { G.joined = true; $('netErr').textContent = ''; if (!G.wasJoined && !G.sess) show('lobby'); toast((G.wasJoined ? 'Back in room ' : 'Joined room ') + Net.code); G.wasJoined = true; }
+  else if (G.joined && !G.lobby.players.some(p => p.id === Net.myId)) G.joined = false;   // the host dropped us: the next ping re-joins
+  // missed a "next event" / "results" message while asleep? ask the host to re-send it
+  if (m.sk && m.sk !== syncKey() && G.wasJoined) { if (++G.syncAsk >= 2) { G.syncAsk = 0; Net.send({ t: 'sync?' }, { local: false }); } } else G.syncAsk = 0;
   if (G.screen === 'lobby') renderLobby();
 }
 function leaveOnline(msg) {
   if (Net.online && Net.host) Net.send({ t: 'hostgone' }, { local: false });
   else if (Net.online) Net.send({ t: 'bye' }, { local: false });
-  clearInterval(G.lobby.iv);
+  if (G.lobby.iv) G.lobby.iv.stop();
   setTimeout(() => Net.leave(), 300);
-  G.lobby = { players: [], seen: new Map() }; G.joined = false;
+  G.lobby = { players: [], seen: new Map() }; G.joined = false; G.wasJoined = false; netBanner(null);
   history.replaceState(null, '', location.pathname);
   endEvent(); G.sess = null; World.conf.stop(); G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear(); menuDecor(true);
   show('menu'); renderMenu(); if (msg) $('netErr').textContent = msg;
@@ -319,13 +347,13 @@ function renderLobby() {
   $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">Connecting…</div>';
   $('lobHost').classList.toggle('hidden', !Net.host); $('lobStart').classList.toggle('hidden', !Net.host);
   $('lobWait').classList.toggle('hidden', Net.host);
-  if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick ? (G.lobby.pick === 'full' ? 'Full Games' : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
+  if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick ? (PROGRAMS[G.lobby.pick] ? PROGRAMS[G.lobby.pick].name : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
 }
 Net.onStatus = () => { if (G.screen === 'lobby') renderLobby(); };
 
 /* ---------------- menu ---------------- */
 function eventCards(el, onPick) {
-  el.innerHTML = `<div class="ev full" data-k="full"><div class="i">🏅</div><div><div class="n">Full Games - all 5 events</div><div class="d">Sprint, long jump, weightlifting, hurdles, javelin. Points per event, overall champions on the podium.</div></div></div>` +
+  el.innerHTML = Object.keys(PROGRAMS).map(k => `<div class="ev full" data-k="${k}"><div class="i">${PROGRAMS[k].icon}</div><div><div class="n">${PROGRAMS[k].name}</div><div class="d">${PROGRAMS[k].desc}</div></div></div>`).join('') +
     Object.keys(EVENTS).map(k => `<div class="ev" data-k="${k}"><div class="i">${EVENTS[k].icon}</div><div class="n">${EVENTS[k].name}</div><div class="d">${EVENTS[k].desc}</div></div>`).join('');
   el.querySelectorAll('.ev').forEach(d => d.onclick = () => { G.pick = d.dataset.k; markPick(); onPick && onPick(); });
   markPick();
@@ -345,7 +373,7 @@ function renderMenu() {
 function startLocal() {
   Audio2.init();
   Net.startLocal(); G.lobby = { players: [], seen: new Map(), hostId: Net.myId };
-  const program = G.pick === 'full' ? FULL_PROGRAM.slice() : [G.pick];
+  const program = programFor(G.pick);
   hostStartSession(program);
 }
 
@@ -406,7 +434,7 @@ $('sndBtn').onclick = () => { Audio2.init(); Audio2.toggle(); renderMenu(); };
 $('botBtn').onclick = () => { G.skipBots = !G.skipBots; store.set('mr_skipbots', G.skipBots); renderMenu(); };
 $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Invite link copied!'), () => { $('lobLink').select(); document.execCommand('copy'); toast('Invite link copied!'); }); };
 $('leaveBtn').onclick = () => leaveOnline('');
-$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; hostStartSession(G.pick === 'full' ? FULL_PROGRAM.slice() : [G.pick]); };
+$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; hostStartSession(programFor(G.pick)); };
 $('resNext').onclick = hostContinue;
 /* skipping only ever touches bots: friends' turns always play out */
 function skipBots() { G.skipBots = true; store.set('mr_skipbots', true); $('skipBtn').classList.add('hidden'); toast('Skipping bot turns (change it on the menu)'); if (G.ev && G.ev.skipNow) G.ev.skipNow(); }
@@ -428,7 +456,7 @@ for (let i = 0; i < 4; i++) {
   const a = new Athlete({ color: COLORS[(i * 3) % COLORS.length], skin: SKINS[(i * 2 + 1) % SKINS.length], hair: HAIRS[i % HAIRS.length], hairStyle: i % 3, number: 10 + i });
   World.scene.add(a.g); decor.jog.push({ a, s: i * 9 + Math.random() * 4, v: 4.2 + Math.random() * 1.8, lane: 4 + (i % 4) });
 }
-function menuDecor(on) { decor.on = on; decor.jog.forEach(j => j.a.g.visible = on); if (on) World.drawScreen('MEDAL RUSH', [['100 m Sprint', '🏃'], ['110 m Hurdles', ''], ['Long Jump', ''], ['Javelin', ''], ['Weightlifting', '']], 'Welcome to the stadium!'); }
+function menuDecor(on) { decor.on = on; decor.jog.forEach(j => j.a.g.visible = on); if (on) World.drawScreen('MEDAL RUSH', [['12 events', '🏅'], ['Sprint · Hurdles', ''], ['Jumps · Pole Vault', ''], ['Throws · Hammer', ''], ['Lifting · Archery', '']], 'Welcome to the stadium!'); }
 const _o = {};
 function updateDecor(dt, t) {
   decor.jog.forEach(j => {
@@ -443,12 +471,24 @@ function updateDecor(dt, t) {
 }
 
 /* ---------------- main loop ---------------- */
-let last = performance.now(), stT = 0, fpsN = 0, fpsT = 0;
+let last = performance.now(), stT = 0, fpsN = 0, fpsT = 0, lastFrame = performance.now();
+/* a hidden tab gets no animation frames: keep online games moving (no drawing) so a
+   host or player who switches apps doesn't freeze the room for everyone */
+Net.every(() => {
+  const now = performance.now();
+  if (!Net.online || !G.ev || now - lastFrame < 300) return;
+  const dt = Math.min(0.25, (now - (G.hidT || now - 100)) / 1000); G.hidT = now;
+  if (Replay.active) Replay.stop(true);
+  if (Cine.active) Cine.end(true);
+  for (let i = 0; i < 5; i++) G.ev && G.ev.update(dt / 5);
+  const d = G.ev && G.ev.packState(); if (d && Object.keys(d).length) Net.send({ t: 'st', d }, { local: false });
+}, 100);
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   const t = World.time;
   const sdt = dt * G.timeScale;
+  lastFrame = now;
   // event may need a few sub-steps when fast-forwarding
   if (Replay.active) Replay.update(dt);
   else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
@@ -481,7 +521,14 @@ requestAnimationFrame(frame);
   const q = new URLSearchParams(location.search); const r = q.get('room');
   if (r) { $('codeIn').value = r.toUpperCase(); setTimeout(() => joinOnline(r), 300); }
   // debug helper for automated checks: ?auto=sprint starts a solo event
-  const auto = q.get('auto'); if (auto && (EVENTS[auto] || auto === 'full')) { G.pick = auto; markPick(); setTimeout(startLocal, 400); }
+  const auto = q.get('auto'); if (auto && (EVENTS[auto] || PROGRAMS[auto])) { G.pick = auto; markPick(); setTimeout(startLocal, 400); }
 })();
 addEventListener('beforeunload', () => { if (Net.online) leaveOnline(''); });
+/* coming back from another app / a locked phone: reconnect at once and catch up */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !Net.online) return;
+  Net.wake();
+  if (!Net.host && G.wasJoined) { G.lastHost = Math.max(G.lastHost, performance.now() - 5000); Net.send({ t: 'ping', name: myName(), color: myColor() }, { local: false }); Net.send({ t: 'sync?' }, { local: false }); }
+});
+function netBanner(t) { const e = $('netBan'); if (!e) return; e.textContent = t || ''; e.classList.toggle('hidden', !t); }
 window.G = G; window.ctx = ctx;

@@ -413,7 +413,7 @@ class TurnEv {
       if (p.att.length <= m.n) p.att[m.n] = m.val;
       this.recordAtt(p, m);
       this.refreshSide();
-      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, m.skip ? 400 : m.ok ? 5400 : 2300); }
+      if (this.ctx.isHost() && this.active === p && !this.waitNext) { this.waitNext = true; clearTimeout(this.toT); setTimeout(() => { this.waitNext = false; this.hostNext(); }, m.skip ? 400 : this.delayFor ? this.delayFor(m) : m.ok ? 5400 : 2300); }
     } else this.msg2 && this.msg2(m);
   }
   playIntro(site) {

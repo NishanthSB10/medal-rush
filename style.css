@@ -153,3 +153,8 @@ body.cinema #hud #lanes,body.cinema #hud #side,body.cinema #touch{opacity:0}
 .tvb .md{display:inline-flex;width:22px;height:22px;border-radius:50%;align-items:center;justify-content:center;font-size:12px;color:#222;font-weight:900}
 .tvb .md.m1{background:radial-gradient(circle at 35% 30%,#fff3b0,#f5b400)}.tvb .md.m2{background:radial-gradient(circle at 35% 30%,#fff,#a9b2bf)}.tvb .md.m3{background:radial-gradient(circle at 35% 30%,#ffd2a8,#b86b2e)}
 @keyframes pulseB{50%{box-shadow:0 0 0 6px rgba(255,211,77,.35)}}#resNext.pulse{animation:pulseB 1.4s infinite}
+
+#netBan{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:60;background:#b4231fee;color:#fff;font-weight:700;padding:6px 14px;border-radius:8px;font-size:14px;pointer-events:none}
+#aimCv{position:fixed;right:24px;top:50%;transform:translateY(-50%);width:240px;height:240px;z-index:20;pointer-events:none}
+#aimCv.hidden{display:none}
+@media (max-width:700px){#aimCv{width:170px;height:170px;right:8px;top:38%}}

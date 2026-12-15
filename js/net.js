@@ -46,7 +46,7 @@ const Net = (() => {
       N.clients = [];
       BROKERS.forEach(b => {
         let c;
-        try { c = mqtt.connect(b.u, Object.assign({ connectTimeout: 10000, reconnectPeriod: 3000, clean: true, keepalive: 20 }, b.o || {})); } catch (e) { return; }
+        try { c = mqtt.connect(b.u, Object.assign({ connectTimeout: 10000, reconnectPeriod: 2000, clean: true, keepalive: 30, resubscribe: true }, b.o || {})); } catch (e) { return; }
         c._up = false;
         c.on('connect', () => { c.subscribe(topic(), { qos: 1 }); if (!c._up) { c._up = true; N.up++; status(); } });
         c.on('close', () => { if (c._up) { c._up = false; N.up--; status(); } });
@@ -57,7 +57,18 @@ const Net = (() => {
       status();
     });
   }
+  /* timers that keep ticking in a hidden tab (browsers throttle page timers to
+     once a minute after a while, which used to drop players who switched apps) */
+  function every(fn, ms) {
+    try {
+      const w = new Worker(URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms | 0});`], { type: 'text/javascript' })));
+      w.onmessage = () => fn(); return { stop: () => w.terminate() };
+    } catch (e) { const id = setInterval(fn, ms); return { stop: () => clearInterval(id) }; }
+  }
+  /* reconnect any relay that dropped while the page was asleep */
+  function wake() { N.clients.forEach(c => { if (!c.connected && !c.reconnecting) try { c.reconnect(); } catch (e) { } }); }
   return {
+    every, wake,
     get online() { return N.online; }, get host() { return N.host; }, get code() { return N.code; }, get myId() { return N.myId; },
     get brokersUp() { return N.up; },
     set onMsg(f) { N.onMsg = f; }, set onStatus(f) { N.onStatus = f; },
