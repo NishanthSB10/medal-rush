@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: medal-rush
+    runtime: static
+    staticPublishPath: .
+    buildCommand: "echo no build needed"
