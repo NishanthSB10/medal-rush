@@ -45,3 +45,14 @@ order is in index.html.
   with one human pressing keys and reports page errors; `node /home/claude/mr-tools/shot.mjs <event> <out.jpg> [w h waitMs]`.
   Chrome is software-rendered (slow): keep shots ≤ 1280×720 and also check 844×390 (phone).
 - Look at your screenshots with the Read tool and iterate. No page errors allowed. Don't run git commands.
+
+## Status at resume (agents restarted; previous work is on disk)
+- Baseline commit before the swarm: `0843632`. Run `git diff 0843632 -- <your files>` to see what was already done in your area
+  (read-only git use is fine; never commit/push).
+- `FX` is implemented in js/fx.js (API documented at its top): `FX.judge(p,kind,text?)`, `FX.pop(text,{kind,sub,ms,size})`,
+  `FX.meter(id,{kind:'needle'|'bar'|'arc',zones,label,ticks,vertical,big,parent,width})` → `{set,zones,label,value,flash,show,destroy}`,
+  `FX.hint(text,ms?)` (one short auto-fading line; `{TAP}`/`{ACTION}` become device keys), `FX.hitstop`, `FX.slowmo`, `FX.flash`,
+  `FX.combo`, `FX.shake(a,s)` → World.shake, `FX.haptic`. Audio2 gained `judge, sting, swell, impact, aww, whoosh, ui, tick`.
+- USER DIRECTION: all text sleek & minimal — one short line per instruction (use `FX.hint`), short judgement words, visual cues
+  over words; menus use cards/chips instead of dropdowns; nothing crowded.
+- At resume all 18 events run without page errors (smoke OK). Keep it that way.
