@@ -2,10 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#06102a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Medal Rush: Track &amp; Field Party</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='38' r='20' fill='%23ffd34d' stroke='%23b8860b' stroke-width='4'/><path d='M20 4l12 18L44 4' fill='none' stroke='%23d62828' stroke-width='7'/></svg>">
-<link rel="stylesheet" href="style.css?v=30">
+<link rel="stylesheet" href="style.css?v=31">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -17,54 +20,92 @@
   <div id="bigMsg"></div>
   <div id="subMsg"></div>
   <div id="side"></div>
+  <div id="chips"></div>
   <div id="lanes"></div>
   <div id="center"></div>
-  <button id="skipBtn" class="hidden">Skip bot turns ⏭ (Esc)</button>
+  <button id="skipBtn" class="hidden">Skip bots <kbd>Esc</kbd></button>
 </div>
-<div id="touch" class="hidden"><button id="tTap">TAP</button><button id="tAct">ACTION</button></div>
+<div id="touch" class="hidden"><button id="tTap"><b>TAP</b></button><button id="tAct"><b>ACTION</b></button></div>
 
 <!-- MENU -->
 <div id="menu" class="screen">
-  <div class="brand"><div class="logo"><span class="medal"></span>MEDAL RUSH</div><div class="tag">Track &amp; Field Party Games &middot; play with friends</div></div>
-  <div class="cols">
-    <div class="card">
-      <h2>Players</h2>
-      <div id="plist"></div>
-      <div class="row"><button id="addP" class="ghost">+ Add player (same keyboard)</button></div>
-      <div class="row"><label>CPU athletes <b id="cpuV">3</b></label><input id="cpuN" type="range" min="0" max="7" value="3"></div>
-      <div id="onlineBox">
-        <h2>Online with friends</h2>
-        <div class="row"><button id="hostBtn">Create private room</button></div>
-        <div class="row"><input id="codeIn" maxlength="5" placeholder="ROOM CODE" autocomplete="off"><button id="joinBtn">Join</button></div>
-        <div id="netErr" class="err"></div>
-      </div>
-    </div>
-    <div class="card wide">
-      <h2>Pick an event</h2>
-      <div id="events" class="picker"></div>
-      <div class="row end"><button id="lbBtn" class="ghost">Leaderboards</button><button id="botBtn" class="ghost" title="Bots' long jump, javelin and lifting turns">Bot turns: watch</button><button id="sndBtn" class="ghost">Sound: on</button><button id="startBtn" class="go">START ▶</button></div>
+  <div class="mtop">
+    <div class="mini-brand"><span class="medal"></span>MEDAL RUSH</div>
+    <div class="ibtns">
+      <button id="lbBtn" class="ibtn" title="Leaderboards" aria-label="Leaderboards"><svg viewBox="0 0 24 24"><path d="M7 21V11h4v10M13 21V5h4v16M3 21v-6h4M17 21v-9h4v9"/></svg></button>
+      <button id="setBtn" class="ibtn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     </div>
   </div>
-  <div class="foot">Hold nothing — <b>tap</b> to the rhythm! Keep the needle in the <span class="g">green</span>.</div>
+
+  <!-- home: a few big choices -->
+  <section id="home" class="mpage on">
+    <div class="brand"><div class="logo"><span class="medal"></span><span>MEDAL<b>RUSH</b></span></div><div class="tag">Track &amp; field party games</div></div>
+    <div class="hgrid">
+      <button id="startBtn" class="hcard play"><span class="hi">▶</span><span class="ht">Play</span><span class="hs" id="playSub"></span></button>
+      <button class="hcard" data-page="pEvents"><span class="hi">🏟️</span><span class="ht">Events</span><span class="hs" id="evSub"></span></button>
+      <button class="hcard" data-page="pPlayers"><span class="hi">👥</span><span class="ht">Players</span><span class="hs" id="plSub"></span></button>
+      <button class="hcard" data-page="pOnline"><span class="hi">🌐</span><span class="ht">Online</span><span class="hs">Play with friends</span></button>
+    </div>
+  </section>
+
+  <!-- events -->
+  <section id="pEvents" class="mpage">
+    <div class="phd"><button class="back" aria-label="Back">‹</button><h2>Events</h2></div>
+    <div id="events" class="picker"></div>
+    <div class="pft"><button class="go" data-start>Play ▶</button></div>
+  </section>
+
+  <!-- players -->
+  <section id="pPlayers" class="mpage">
+    <div class="phd"><button class="back" aria-label="Back">‹</button><h2>Players</h2></div>
+    <div class="pbody">
+      <div class="lbl">On this device</div>
+      <div id="plist"></div>
+      <button id="addP" class="ghost add">+ Add player</button>
+      <div class="lbl">CPU athletes <b id="cpuV">3</b></div>
+      <div class="chips" id="cpuChips"></div>
+      <input id="cpuN" type="hidden" value="3">
+      <div class="lbl">Bot turns</div>
+      <div class="seg" id="botSeg"><button data-v="watch">Watch</button><button data-v="skip">Skip</button></div>
+      <button id="botBtn" class="hidden"></button>
+    </div>
+    <div class="pft"><button class="go" data-start>Play ▶</button></div>
+  </section>
+
+  <!-- online -->
+  <section id="pOnline" class="mpage">
+    <div class="phd"><button class="back" aria-label="Back">‹</button><h2>Online</h2></div>
+    <div class="pbody narrow" id="onlineBox">
+      <button id="hostBtn" class="bigopt"><span class="hi">+</span><span><b>Create private room</b><small>Get a code to share</small></span></button>
+      <div class="or">or join one</div>
+      <div class="joinrow"><input id="codeIn" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false"><button id="joinBtn" class="go">Join</button></div>
+      <div id="netErr" class="err"></div>
+    </div>
+  </section>
+
+  <!-- settings -->
+  <section id="pSettings" class="mpage">
+    <div class="phd"><button class="back" aria-label="Back">‹</button><h2>Settings</h2></div>
+    <div class="pbody" id="setBody"></div>
+  </section>
 </div>
 
 <!-- LOBBY -->
 <div id="lobby" class="screen hidden">
-  <div class="card room">
+  <div class="room">
     <div class="roomL">
-      <h2>Private room</h2>
-      <div class="muted">Room code - share it with your friends</div>
-      <div class="code" id="lobCode">-----</div>
-      <div class="row"><input id="lobLink" readonly><button id="copyBtn">Copy invite link</button></div>
-      <div id="lobNet" class="muted"></div>
-      <h3>Athletes in the room</h3>
+      <div class="phd"><button id="leaveBtn" class="back" aria-label="Leave">‹</button><h2>Private room</h2><button class="ibtn sm" data-settings title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+      <div class="codebox"><div class="muted">Room code</div><div class="code" id="lobCode">-----</div>
+        <div class="linkrow"><input id="lobLink" readonly><button id="copyBtn" class="ghost">Copy link</button></div>
+        <div id="lobNet" class="net"></div></div>
+      <div class="lbl">Athletes</div>
       <div id="lobList"></div>
-      <div id="lobCpu" class="row"><label>CPU athletes <b id="cpuV2">2</b></label><input id="cpuN2" type="range" min="0" max="7" value="2"></div>
-      <div id="lobWait" class="muted">Waiting for the host to start…</div>
-      <div class="row end"><button id="leaveBtn" class="ghost">Leave</button><button id="lobStart" class="go">START ▶</button></div>
+      <div id="lobCpu"><div class="lbl">CPU athletes <b id="cpuV2">2</b></div><div class="chips" id="cpuChips2"></div><input id="cpuN2" type="hidden" value="2"></div>
+      <div id="lobWait" class="wait">Waiting for the host…</div>
+      <button id="lobStart" class="go wide">Start ▶</button>
     </div>
     <div class="roomR" id="lobHost">
-      <h2>Pick an event</h2>
+      <div class="phd"><h2>Events</h2></div>
       <div id="events2" class="picker"></div>
     </div>
   </div>
@@ -78,25 +119,27 @@
     <div id="photoCap" class="muted"></div>
     <table id="resTable"></table>
     <div id="standBox"></div>
-    <div class="row end"><span id="resWait" class="muted"></span><button id="resNext" class="go">Continue ▶</button></div>
+    <div class="resft"><span id="resWait" class="muted"></span><button id="resNext" class="go">Continue ▶</button></div>
   </div>
 </div>
 
 <!-- LEADERBOARDS -->
 <div id="boards" class="screen hidden">
-  <div class="card lob">
-    <h2>Leaderboards <span class="muted">(this device)</span></h2>
+  <div class="sheet lob">
+    <div class="phd"><button id="lbClose" class="back" aria-label="Back">‹</button><h2>Leaderboards</h2><span class="muted">this device</span></div>
     <div id="lbTabs"></div>
     <table id="lbTable"></table>
-    <div class="row end"><button id="lbClose" class="go">Back</button></div>
   </div>
 </div>
+
+<!-- HOW TO PLAY -->
+<div id="howto" class="modal hidden"><div class="mcard"><div id="howBody"></div><button class="go" id="howOk">Got it</button></div></div>
 
 <div id="tv"></div>
 <div id="netBan" class="hidden"></div>
 <div id="skipHint" class="hidden">Press any key to skip ▶▶</div>
 <div id="toast"></div>
-<div id="fps"></div>
+<div id="fps" class="hidden"></div>
 
 <script src="vendor/three/three.min.js"></script>
 <script src="vendor/three/shaders/CopyShader.js"></script>
@@ -105,18 +148,18 @@
 <script src="vendor/three/postprocessing/RenderPass.js"></script>
 <script src="vendor/three/postprocessing/ShaderPass.js"></script>
 <script src="vendor/three/postprocessing/UnrealBloomPass.js"></script>
-<script src="js/audio.js?v=30"></script>
-<script src="js/world.js?v=30"></script>
-<script src="js/gfx.js?v=30"></script>
-<script src="js/athlete.js?v=30"></script>
-<script src="js/anim.js?v=30"></script>
-<script src="js/net.js?v=30"></script>
-<script src="js/fx.js?v=30"></script>
-<script src="js/events.js?v=30"></script>
-<script src="js/events2.js?v=30"></script>
-<script src="js/events3.js?v=30"></script>
-<script src="js/events4.js?v=30"></script>
-<script src="js/cine.js?v=30"></script>
-<script src="js/game.js?v=30"></script>
+<script src="js/audio.js?v=31"></script>
+<script src="js/world.js?v=31"></script>
+<script src="js/gfx.js?v=31"></script>
+<script src="js/athlete.js?v=31"></script>
+<script src="js/anim.js?v=31"></script>
+<script src="js/net.js?v=31"></script>
+<script src="js/fx.js?v=31"></script>
+<script src="js/events.js?v=31"></script>
+<script src="js/events2.js?v=31"></script>
+<script src="js/events3.js?v=31"></script>
+<script src="js/events4.js?v=31"></script>
+<script src="js/cine.js?v=31"></script>
+<script src="js/game.js?v=31"></script>
 </body>
 </html>

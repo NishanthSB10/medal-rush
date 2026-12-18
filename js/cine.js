@@ -71,23 +71,41 @@ const TV = (() => {
 /* ---------- cinematic director ---------- */
 const ease = u => u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
 const Cine = {
-  active: false, shots: [], i: 0, t: 0, onDone: null, _p: new THREE.Vector3(), _l: new THREE.Vector3(),
-  /* shot: { d, p0, p1, l0, l1, fov, cam(u)->{p,l}, on() } */
+  active: false, shots: [], i: 0, t: 0, onDone: null, pace: 0.8,
+  _p: new THREE.Vector3(), _l: new THREE.Vector3(), _fp: new THREE.Vector3(), _fl: new THREE.Vector3(), _bl: 0, _bd: 0.4,
+  /* shot: { d, p0, p1, l0, l1, fov, cam(u)->{p,l}, on(), keep (ignore pace), linear }
+     Shots play a little faster than authored (pace) and neighbouring shots are joined by a quick
+     eased swish instead of a jump cut; far-apart shots still hard-cut like a TV director. */
   play(shots, onDone, skippable = true) {
     this.end(false);
-    this.active = true; this.shots = shots; this.i = 0; this.t = 0; this.started = performance.now(); this.onDone = onDone; this.skippable = skippable;
+    this.active = true; this.shots = shots; this.i = 0; this.t = 0; this.started = performance.now(); this.onDone = onDone; this.skippable = skippable; this._bl = 0;
     World.rig.lock = true; TV.letterbox(true); TV.skipHint(skippable);
-    this.startShot();
+    this.startShot(true);
   },
-  startShot() { const s = this.shots[this.i]; if (s && s.on) s.on(); },
+  pose(s, u, outP, outL) {
+    const e = s.linear ? u : ease(u);
+    if (s.cam) { const c = s.cam(u); outP.copy(c.p); outL.copy(c.l); }
+    else { outP.copy(s.p0).lerp(s.p1 || s.p0, e); outL.copy(s.l0).lerp(s.l1 || s.l0, e); }
+  },
+  startShot(first) {
+    const s = this.shots[this.i]; if (!s) return;
+    if (s.on) s.on();
+    this._bl = 0;
+    if (!first) {
+      this.pose(s, 0, this._fp, this._fl);
+      const d = this._fp.distanceTo(this._p), ang = this._fl.clone().sub(this._fp).normalize().dot(this._l.clone().sub(this._p).normalize());
+      if (d < 14 && ang > 0.2) { this._fp.copy(this._p); this._fl.copy(this._l); this._bl = this._bd; }
+    }
+  },
   update(dt) {
     if (!this.active) return;
     const s = this.shots[this.i]; if (!s) { this.end(true); return; }
-    this.t += dt; const u = Math.min(1, this.t / s.d), e = s.linear ? u : ease(u);
-    if (s.cam) { const c = s.cam(u); this._p.copy(c.p); this._l.copy(c.l); }
-    else { this._p.copy(s.p0).lerp(s.p1 || s.p0, e); this._l.copy(s.l0).lerp(s.l1 || s.l0, e); }
+    const dur = s.d * (s.keep ? 1 : this.pace);
+    this.t += dt; const u = Math.min(1, this.t / dur), e = s.linear ? u : ease(u);
+    this.pose(s, u, this._p, this._l);
+    if (this._bl > 0) { this._bl = Math.max(0, this._bl - dt); const k = ease(1 - this._bl / this._bd); this._p.lerpVectors(this._fp, this._p, k); this._l.lerpVectors(this._fl, this._l, k); }
     World.setCam(this._p, this._l, s.fov ? (Array.isArray(s.fov) ? s.fov[0] + (s.fov[1] - s.fov[0]) * e : s.fov) : null);
-    if (this.t >= s.d) { this.i++; this.t = 0; if (this.i >= this.shots.length) this.end(true); else this.startShot(); }
+    if (this.t >= dur) { this.i++; this.t = 0; if (this.i >= this.shots.length) this.end(true); else this.startShot(false); }
   },
   skip() { if (this.active && this.skippable) { if (performance.now() - this.started > 500) this.end(true); return true; } return false; },
   end(callDone) {
@@ -127,9 +145,11 @@ const Replay = {
     this.active = true; this.rec = rec; this.t0 = t0; this.t1 = t1; this.rt = t0; this.speed = speed; this.cam = cam; this.onDone = onDone; this.idx = 0; this.started = performance.now();
     this._pose = this._pose || mkPose();
     World.rig.lock = true; TV.replay(true); TV.letterbox(true); TV.skipHint(true); World.whiteFlash(0.5); Audio2.whoosh();
-    this.apply(); return true;
+    World.replayLook && World.replayLook(true);
+    this._snap = true; this.apply(0); return true;
   },
-  apply() {
+  _cp: new THREE.Vector3(), _cl: new THREE.Vector3(),
+  apply(dt) {
     const R = this.rec, D = R.data, S = R.S; while (this.idx < R.length - 2 && R.time(this.idx + 1) < this.rt) this.idx++;
     const j0 = this.idx, j1 = Math.min(R.length - 1, j0 + 1), t0 = R.time(j0), t1 = R.time(j1);
     const k = clamp((this.rt - t0) / Math.max(1e-4, t1 - t0), 0, 1), b0 = R.idx(j0) * S, b1 = R.idx(j1) * S;
@@ -142,19 +162,51 @@ const Replay = {
     const eb = R.aths.length * R.SA;
     R.extras.forEach((e, i) => { if (i >= 8) return; const o = eb + i * R.SE; e.position.set(L(o), L(o + 1), L(o + 2)); e.rotation.set(D[b0 + o + 3], D[b0 + o + 4], D[b0 + o + 5]); e.visible = D[b0 + o + 6] > 0.5; });
     const u = (this.rt - this.t0) / (this.t1 - this.t0), c = this.cam(clamp(u, 0, 1), this.rec);
-    World.setCam(c.p, c.l, c.fov);
+    // ease the camera through the replay so per-frame jitter in the authored path never shows in slow motion
+    if (this._snap) { this._cp.copy(c.p); this._cl.copy(c.l); this._snap = false; }
+    else { const k = 1 - Math.exp(-9 * (dt || 0)); this._cp.lerp(c.p, k); this._cl.lerp(c.l, k); }
+    World.setCam(this._cp, this._cl, c.fov);
   },
   update(dt) {
     if (!this.active) return;
-    this.rt += dt * this.speed; this.apply();
+    this.rt += dt * this.speed; this.apply(dt);
     if (this.rt >= this.t1) this.stop(true);
   },
   skip() { if (this.active) { if (performance.now() - this.started > 700) this.stop(true); return true; } return false; },
   stop(done) {
     if (!this.active) return; this.active = false; World.rig.lock = false; TV.replay(false); TV.letterbox(false); TV.skipHint(false);
+    World.replayLook && World.replayLook(false);
     const f = this.onDone; this.onDone = null; if (done && f) f();
   }
 };
+
+/* merge static meshes (any materials) into one vertex-coloured mesh in the space of `space` */
+function bakeMeshes(roots, space) {
+  space.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(space.matrixWorld).invert(), m = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3(), c = new THREE.Color();
+  const P = [], N = [], C = [];
+  const vis = o => { for (let p = o; p && p !== space; p = p.parent) if (!p.visible) return false; return true; };
+  roots.forEach(r => {
+    r.updateMatrixWorld(true);
+    r.traverse(x => {
+      if (!x.isMesh || x.isInstancedMesh || !vis(x)) return;
+      const g = x.geometry, pa = g.attributes.position, na = g.attributes.normal, mt = Array.isArray(x.material) ? x.material[0] : x.material;
+      if (!pa || !na || !mt || !mt.color || (mt.transparent && mt.opacity < 0.5)) return;
+      c.copy(mt.color); m.multiplyMatrices(inv, x.matrixWorld); nm.getNormalMatrix(m); const flip = m.determinant() < 0;
+      const idx = g.index, n = idx ? idx.count : pa.count;
+      for (let i = 0; i + 2 < n; i += 3) for (let j = 0; j < 3; j++) {
+        const k = idx ? idx.getX(i + (flip ? 2 - j : j)) : i + (flip ? 2 - j : j);
+        v.fromBufferAttribute(pa, k).applyMatrix4(m); P.push(v.x, v.y, v.z);
+        v.fromBufferAttribute(na, k).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); C.push(c.r, c.g, c.b);
+      }
+    });
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05 }));
+  mesh.castShadow = mesh.receiveShadow = true; return mesh;
+}
 
 /* ---------- field crew: officials, photographers, rail camera ---------- */
 const Crew = (() => {
@@ -188,10 +240,16 @@ const Crew = (() => {
   const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.4, 12), new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.6 })); lens.rotation.x = Math.PI / 2; lens.position.set(0, 1.65, 0.45); cart.add(lens);
   const op = suitP({ color: 0x1a1a1a, color2: 0x2a2a2a }); op.g.position.set(-0.4, 0.35, -0.2); op.setPose(mkPose({ shL: 1.2, shR: 1.2, elL: 1.2, elR: 1.2, lean: 0.2 })); cart.add(op.g);
   cart.position.set(TR.FIN - 100, 0, RO + 1.0); cart.rotation.y = Math.PI; World.scene.add(cart);
+  // nobody here moves on their own: bake the crew (+starter's stand and rails) into one draw call, and the cart into another
+  try {
+    const baked = bakeMeshes(staff.map(a => a.g).concat([stand, rail]), World.scene);
+    staff.forEach(a => World.scene.remove(a.g)); World.scene.remove(stand); World.scene.remove(rail); World.scene.add(baked);
+    const kids = cart.children.slice(), cb = bakeMeshes(kids, cart); kids.forEach(k => cart.remove(k)); cart.add(cb);
+  } catch (e) { console.warn('crew bake skipped', e); }
   let cx = TR.FIN - 100;
   return {
     staff, cart,
     track(x, dt) { cx += (clamp(x, TR.FIN - 108, TR.FIN + 10) - cx) * Math.min(1, dt * 3); cart.position.x = cx; },
-    update(dt, t) { staff.forEach((a, i) => { a.headG.rotation.y = Math.sin(t * 0.4 + i) * 0.25; }); }
+    update(dt, t) { }
   };
 })();

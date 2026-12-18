@@ -21,26 +21,84 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
 };
 
+const SETTINGS_DEF = { quality: 'auto', atmos: 'day', sound: true, sfxVol: 0.9, musicVol: 0.7, haptics: true, reduced: null, fps: false };
 const G = {
   screen: 'menu', locals: store.get('mr_locals', [{ name: 'Player 1', color: COLORS[0] }]), cpuN: store.get('mr_cpu', 3),
   pick: 'sprint', sess: null, ev: null, parts: [], athletes: new Map(), timeScale: 1,
-  lobby: { players: [], seen: new Map() }, lastHost: 0, joined: false, skipBots: store.get('mr_skipbots', false)
+  lobby: { players: [], seen: new Map() }, lastHost: 0, joined: false, skipBots: store.get('mr_skipbots', false),
+  settings: Object.assign({}, SETTINGS_DEF, store.get('mr_settings', {})),
+  input: matchMedia('(pointer:coarse)').matches ? 'touch' : 'kb'
 };
 if (!Array.isArray(G.locals) || !G.locals.length) G.locals = [{ name: 'Player 1', color: COLORS[0] }];
 
+/* ---------------- settings (persisted) ---------------- */
+function saveSettings() { store.set('mr_settings', G.settings); }
+function applySettings(which) {
+  const S = G.settings, all = !which;
+  if (all || which === 'quality') { if (window.World && World.setQuality) try { World.setQuality(S.quality); } catch (e) { } }
+  if (all || which === 'atmos') { if (window.World && World.setAtmos) try { World.setAtmos(S.atmos); } catch (e) { } }
+  if (all || which === 'sound') { Audio2.setMuted(!S.sound); Audio2.setVolume('sfx', S.sfxVol); Audio2.setVolume('music', S.musicVol); }
+  const rm = S.reduced != null ? S.reduced : matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.body.classList.toggle('rm', !!rm);
+  $('fps').classList.toggle('hidden', !S.fps);
+}
+
 /* ---------------- HUD ---------------- */
 const HUD = (() => {
-  let bigT = 0;
+  let bigT = 0, lastTitle = '';
+  const sideRows = new Map();
   return {
-    title(t) { $('evTitle').textContent = t; },
-    big(t, sub, ms) { $('bigMsg').innerHTML = t || ''; $('subMsg').innerHTML = sub || ''; clearTimeout(bigT); if (ms) bigT = setTimeout(() => { $('bigMsg').innerHTML = ''; $('subMsg').innerHTML = ''; }, ms); },
+    title(t) {
+      t = String(t || ''); if (t === lastTitle) return; lastTitle = t;
+      // "EVENT NAME  ·  EVENT 2/5" -> name + small counter; the programme position is added when known
+      const parts = t.split(/\s+·\s+/), name = parts[0];
+      const S = G.sess, n = S ? S.program.length : 1, sub = n > 1 ? `${S.idx + 1}<i>/</i>${n}` : '';
+      const key = S && S.program[S.idx], ic = key && EVENTS[key] ? EVENTS[key].icon : '🏅';
+      $('evTitle').innerHTML = `<span class="ic">${ic}</span><span class="nm">${esc(name)}</span>${sub ? `<span class="ct">${sub}</span>` : ''}`;
+    },
+    big(t, sub, ms) {
+      $('bigMsg').innerHTML = t || ''; const sm = $('subMsg'); sm.innerHTML = sub || ''; sm.classList.toggle('on', !!sub);
+      $('bigMsg').classList.remove('in'); if (t) { void $('bigMsg').offsetWidth; $('bigMsg').classList.add('in'); }
+      clearTimeout(bigT); if (ms) bigT = setTimeout(() => { $('bigMsg').innerHTML = ''; sm.innerHTML = ''; sm.classList.remove('on'); }, ms);
+    },
     clock(s) { const c = $('clock'); if (s == null) { c.style.display = 'none'; return; } c.style.display = 'block'; if (c.textContent !== s) c.textContent = s; },
-    side(rows) { $('side').innerHTML = rows.map((r, i) => `<div class="r${r.act ? ' act' : ''}"><span class="dot" style="background:${hex(r.color)}"></span>${i + 1}. ${esc(r.name)}<span class="v">${r.val}</span></div>`).join(''); },
-    clear() { this.big(''); this.clock(null); $('side').innerHTML = ''; $('lanes').innerHTML = ''; $('center').textContent = ''; }
+    /* live standings: rows keep their DOM node and slide to their new position */
+    side(rows) {
+      const box = $('side'), seen = new Set(), RH = innerHeight < 500 ? 22 : 27;
+      rows.forEach((r, i) => {
+        const k = r.name + '|' + r.color; seen.add(k);
+        let e = sideRows.get(k);
+        if (!e) {
+          e = document.createElement('div'); e.className = 'r'; e.innerHTML = `<span class="pos"></span><span class="dot"></span><span class="n"></span><span class="v"></span>`;
+          e.querySelector('.dot').style.background = hex(r.color); e.querySelector('.n').textContent = r.name;
+          e.style.transform = `translateY(${i * RH}px)`; box.appendChild(e); sideRows.set(k, e); e._i = -1; e._v = null;
+        }
+        if (e._i !== i) { e.style.transform = `translateY(${i * RH}px)`; e.querySelector('.pos').textContent = i + 1; if (e._i > i && e._i >= 0) { e.classList.remove('up'); void e.offsetWidth; e.classList.add('up'); } e._i = i; }
+        const v = String(r.val ?? ''); if (e._v !== v) { e._v = v; e.querySelector('.v').textContent = v; }
+        e.classList.toggle('act', !!r.act); e.classList.toggle('me', !!(G.parts.find(p => p.name === r.name && p.color === r.color && p.owner === Net.myId && !p.cpu)));
+      });
+      sideRows.forEach((e, k) => { if (!seen.has(k)) { e.remove(); sideRows.delete(k); } });
+      box.style.height = rows.length * RH + 'px';
+    },
+    /* small readouts (wind, attempt, height…): chips([{l:'WIND', v:'+1.2 m/s'}, {l:'ATTEMPT', v:'2/3'}]) */
+    chips(list) {
+      const el = $('chips'); if (!list || !list.length) { el.innerHTML = ''; return; }
+      const html = list.map(c => `<div class="chip${c.cls ? ' ' + c.cls : ''}"><span>${esc(c.l)}</span><b>${c.v}</b></div>`).join('');
+      if (el._h !== html) { el._h = html; el.innerHTML = html; }
+    },
+    /* attempt dots: attempts(['ok', 'x', null]) => ●✕○ */
+    attempts(list, label) { this.chips([{ l: label || 'ATTEMPTS', v: list.map(a => `<i class="at ${a || 'e'}"></i>`).join('') }]); },
+    clear() { this.big(''); this.clock(null); $('side').innerHTML = ''; sideRows.clear(); $('side').style.height = ''; $('lanes').innerHTML = ''; $('center').textContent = ''; $('chips').innerHTML = ''; $('chips')._h = ''; lastTitle = ''; $('evTitle').innerHTML = ''; }
   };
 })();
-function toast(t, ms = 2500) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
-function show(id) { ['menu', 'lobby', 'results', 'boards'].forEach(s => $(s).classList.toggle('hidden', s !== id)); $('hud').classList.toggle('hidden', id !== 'hud'); G.screen = id; touchVis(); }
+function toast(t, ms = 2500) { const e = $('toast'); e.textContent = t; e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
+function show(id) {
+  ['menu', 'lobby', 'results', 'boards'].forEach(s => $(s).classList.toggle('hidden', s !== id)); $('hud').classList.toggle('hidden', id !== 'hud'); G.screen = id;
+  // a focused menu button would be "clicked" again by Space during play
+  if (id === 'hud' && document.activeElement && document.activeElement !== document.body) try { document.activeElement.blur(); } catch (e) { }
+  document.body.dataset.screen = id;
+  touchVis();
+}
 
 /* ---------------- event context passed to events ---------------- */
 const ctx = {
@@ -55,8 +113,12 @@ const ctx = {
     // a score or finish that is lost in a network blip would cost the player the attempt: send it again (handlers ignore repeats)
     if (Net.online && (m.t === 'att' || m.t === 'done')) [1500, 4000, 9000].forEach(d => setTimeout(() => { if (G.ev && G.sess && evTag() === m.ei) Net.send(m); }, d));
   },
-  keyName(p, kind) { const k = KEYSETS[p.ks || 0]; return `<kbd>${kind === 'tap' ? k.lt : k.la}</kbd>`; },
-  keysHint(p, act) { const k = KEYSETS[p.ks || 0]; return `TAP <kbd>${k.lt}</kbd>${(p.ks || 0) === 0 ? ' / <kbd>Space</kbd>' : ''}${act ? ` &nbsp; ${act} <kbd>${k.la}</kbd>` : ''}`; },
+  keyName(p, kind) { return inputLabel(kind, p); },
+  keysHint(p, act) {
+    const verb = act ? esc(act.charAt(0) + act.slice(1).toLowerCase()) : '';
+    if (G.input === 'touch' && !(p.ks || 0)) return act ? `<span class="kh">${inputLabel('act', p)} ${verb}</span>` : '';
+    return `<span class="kh">${inputLabel('tap', p)} Tap</span>${act ? `<span class="kh">${inputLabel('act', p)} ${verb}</span>` : ''}`;
+  },
   setSkippable(b) { $('skipBtn').classList.toggle('hidden', !b); if (!b) G.timeScale = 1; },
   finish(rows, order) {
     if (!Net.host || G.finished) return; G.finished = true;
@@ -126,7 +188,7 @@ function onEv(m) {
   const n = G.sess.program.length; HUD.title(EVENTS[key].name.toUpperCase() + (n > 1 ? `  ·  EVENT ${m.i + 1}/${n}` : ''));
   World.excite(0.4);
 }
-function endEvent() { Cine.end(false); Replay.stop(false); TV.clear(); if (G.ev) { G.ev.dispose(); G.ev = null; } $('skipBtn').classList.add('hidden'); G.timeScale = 1; }
+function endEvent() { if (window.FX) FX.clear(); Cine.end(false); Replay.stop(false); TV.clear(); if (G.ev) { G.ev.dispose(); G.ev = null; } $('skipBtn').classList.add('hidden'); G.timeScale = 1; }
 
 /* ---------------- results, podium, leaderboards ---------------- */
 function onRes(m) {
@@ -250,7 +312,7 @@ function backToMenu() {
   endEvent(); clearInterval(G.tvCycle); G.sess = null; G.cer = null; World.conf.stop();
   G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
   menuDecor(true);
-  if (Net.online) { show('lobby'); renderLobby(); } else { show('menu'); renderMenu(); }
+  if (Net.online) { show('lobby'); renderLobby(); } else { show('menu'); menuPage('home'); renderMenu(); }
 }
 
 /* ---------------- message router ---------------- */
@@ -283,8 +345,9 @@ function fromHost(m) { return !Net.online || m.f === Net.myId && Net.host || m.f
 function myName() { return (G.locals[0] && G.locals[0].name) || 'Player'; }
 function myColor() { return (G.locals[0] && G.locals[0].color) || COLORS[0]; }
 async function hostOnline() {
-  $('netErr').textContent = 'Opening a room…';
-  try { await Net.hostRoom(); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
+  $('netErr').textContent = 'Opening a room…'; $('hostBtn').disabled = true;
+  try { await Net.hostRoom(); } catch (e) { $('netErr').textContent = e.message; Net.leave(); $('hostBtn').disabled = false; return; }
+  $('hostBtn').disabled = false;
   G.lobby = { players: [{ id: Net.myId, name: myName(), color: myColor() }], seen: new Map(), hostId: Net.myId, iv: 0 };
   $('netErr').textContent = '';
   G.lobby.iv = Net.every(() => {
@@ -310,7 +373,7 @@ function lobbyHello(m) {
 }
 async function joinOnline(code) {
   code = (code || '').trim().toUpperCase(); if (code.length < 4) { $('netErr').textContent = 'Enter the room code your friend shared.'; return; }
-  $('netErr').textContent = 'Joining room ' + code + '…';
+  $('netErr').textContent = 'Joining room ' + code + '…'; if (G.screen === 'menu') menuPage('pOnline');
   try { await Net.joinRoom(code); } catch (e) { $('netErr').textContent = e.message; Net.leave(); return; }
   G.lobby = { players: [], seen: new Map(), hostId: null, iv: 0 }; G.joined = false; G.wasJoined = false; G.syncAsk = 0;
   const t0 = performance.now();
@@ -348,41 +411,64 @@ function leaveOnline(msg) {
   G.lobby = { players: [], seen: new Map() }; G.joined = false; G.wasJoined = false; netBanner(null);
   history.replaceState(null, '', location.pathname);
   endEvent(); G.sess = null; World.conf.stop(); G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear(); menuDecor(true);
-  show('menu'); renderMenu(); if (msg) $('netErr').textContent = msg;
+  show('menu'); renderMenu(); if (msg) { $('netErr').textContent = msg; menuPage('pOnline'); }
 }
 function renderLobby() {
   $('lobCode').textContent = Net.code;
   $('lobLink').value = location.origin + location.pathname + '?room=' + Net.code;
-  $('lobNet').textContent = Net.brokersUp ? `Relay connected (${Net.brokersUp}/3 servers) - friends on any network can join.` : 'Connecting to the relay…';
-  $('lobList').innerHTML = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span>${esc(p.name)}${p.id === (G.lobby.hostId) ? ' <span class="muted">(host)</span>' : ''}${p.id === Net.myId ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">Connecting…</div>';
+  const up = Net.brokersUp; $('lobNet').innerHTML = up ? `<i class="ok"></i>Connected · ${up}/3 relays` : '<i></i>Connecting…';
+  const lh = G.lobby.players.map(p => `<div class="lp"><span class="dot" style="background:${hex(p.color)}"></span><span class="n">${esc(p.name)}</span>${p.id === (G.lobby.hostId) ? '<span class="tag">HOST</span>' : ''}${p.id === Net.myId ? '<span class="tag you">YOU</span>' : ''}</div>`).join('') || '<div class="muted">Connecting…</div>';
+  if ($('lobList')._h !== lh) { $('lobList')._h = lh; $('lobList').innerHTML = lh; }
   $('lobHost').classList.toggle('hidden', !Net.host); $('lobCpu').classList.toggle('hidden', !Net.host); document.querySelector('.room').classList.toggle('solo', !Net.host); $('lobStart').classList.toggle('hidden', !Net.host);
   $('lobWait').classList.toggle('hidden', Net.host);
-  if (!Net.host) $('lobWait').textContent = G.lobby.busy ? 'A game is in progress - you will join the next one.' : `Waiting for the host to start… (${G.lobby.pick === 'custom' ? 'Custom: ' + (G.lobby.cust || []).filter(k => EVENTS[k]).map(k => EVENTS[k].name).join(', ') : G.lobby.pick ? (PROGRAMS[G.lobby.pick] ? PROGRAMS[G.lobby.pick].name : (EVENTS[G.lobby.pick] || {}).name || '') : ''})`;
+  if (!Net.host) $('lobWait').innerHTML = G.lobby.busy ? 'Game in progress · you join the next one' : `<span class="pulse-dot"></span>Waiting for the host${G.lobby.pick ? ` · <b>${esc(pickName(G.lobby.pick, G.lobby.cust || []))}</b>` : ''}`;
 }
 Net.onStatus = () => { if (G.screen === 'lobby') renderLobby(); };
 
 /* ---------------- menu ---------------- */
-/* event picker (menu + lobby): programmes, a custom programme you tick together yourself, or one event */
+/* event picker (menu + lobby): tabs for programmes / single events / a custom programme you build yourself */
 G.custom = (store.get('mr_custom', []) || []).filter(k => EVENTS[k]);
 const pickers = [];
+const progName = k => PROGRAMS[k].name.split(/\s+-\s+/)[0];
+const progCount = k => PROGRAMS[k].ev.length;
+const EV_SUB = { sprint: 'Tap in rhythm', hurdles: 'Run · jump the hurdles', longjump: 'Run-up · take-off angle', javelin: 'Run-up · release angle', lifting: 'Mash · time · balance',
+  triple: 'Hop · step · jump', highjump: 'Clear the rising bar', polevault: 'Plant the pole · fly', shot: 'Power · release angle', discus: 'Spin · release', hammer: 'Whirl · let go',
+  archery: 'Draw · aim into the wind', r200: 'Sprint the bend', r400: 'Pace your stamina', climb: 'Race up the wall', vault: 'Spring · twist · land', trap: 'Pull · track · shoot', bowling: 'Aim · power · spin' };
+const shortDesc = (d, k) => EV_SUB[k] || shortDesc0(d);
+const shortDesc0 = d => { d = String(d || ''); const i = d.search(/[.!](\s|$)/); return i > 0 && i < 70 ? d.slice(0, i) : d.length > 64 ? d.slice(0, 62).replace(/\s+\S*$/, '') + '…' : d; };
+function pickName(pick, cust) {
+  if (pick === 'custom') { const c = (cust || G.custom).filter(k => EVENTS[k]); return c.length ? `Custom · ${c.length} event${c.length > 1 ? 's' : ''}` : 'Custom'; }
+  return PROGRAMS[pick] ? progName(pick) : (EVENTS[pick] || {}).name || '';
+}
 function eventCards(el, onPick) {
-  el.innerHTML = '<div class="pks">Programmes</div>' +
-    Object.keys(PROGRAMS).map(k => `<div class="ev full" data-k="${k}"><div class="i">${PROGRAMS[k].icon}</div><div><div class="n">${PROGRAMS[k].name}</div><div class="d">${PROGRAMS[k].desc}</div></div></div>`).join('') +
-    `<div class="ev full cust" data-k="custom"><div class="i">🛠️</div><div class="cb"><div class="n">Custom - pick your own events <span class="cn"></span></div><div class="d cd"></div></div><div class="cbtn"><button class="ghost sm" data-a="all">All</button><button class="ghost sm" data-a="clear">Clear</button></div></div>` +
-    '<div class="pks">Single events <span class="ph"></span></div>' +
-    Object.keys(EVENTS).map(k => `<div class="ev" data-k="${k}"><span class="ord"></span><div class="i">${EVENTS[k].icon}</div><div class="n">${EVENTS[k].name}</div><div class="d">${EVENTS[k].desc}</div></div>`).join('');
-  el.querySelectorAll('.ev').forEach(d => d.onclick = () => {
-    const k = d.dataset.k;
-    if (G.pick === 'custom' && EVENTS[k]) { const i = G.custom.indexOf(k); if (i >= 0) G.custom.splice(i, 1); else G.custom.push(k); store.set('mr_custom', G.custom); }
+  const tab0 = G.pick === 'custom' ? 'custom' : PROGRAMS[G.pick] ? 'prog' : 'single';
+  el.dataset.tab = tab0;
+  el.innerHTML = `<div class="tabs seg"><button data-t="prog">Programmes</button><button data-t="single">Single</button><button data-t="custom">Custom</button></div>
+    <div class="custbar"><span class="ph">Tap events in play order</span><span class="cn"></span><button class="chip-btn" data-a="all">All</button><button class="chip-btn" data-a="clear">Clear</button></div>
+    <div class="grid prog">` +
+    Object.keys(PROGRAMS).map(k => `<div class="ev full" data-k="${k}" tabindex="0"><div class="i">${PROGRAMS[k].icon}</div><div class="tx"><div class="n">${esc(progName(k))}</div><div class="d">${PROGRAMS[k].ev.map(e => EVENTS[e] ? EVENTS[e].icon : '').join(' ')}</div></div><span class="badge">${progCount(k)}</span></div>`).join('') +
+    `</div><div class="grid single">` +
+    Object.keys(EVENTS).map(k => `<div class="ev" data-k="${k}" tabindex="0"><span class="ord"></span><div class="i">${EVENTS[k].icon}</div><div class="n">${esc(EVENTS[k].name)}</div><div class="d">${esc(shortDesc(EVENTS[k].desc, k))}</div><button class="how" data-how="${k}" aria-label="How to play">?</button></div>`).join('') + '</div>';
+  const setTab = t => {
+    el.dataset.tab = t; el.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    if (t === 'custom' && G.pick !== 'custom') { G.pick = 'custom'; markPick(); onPick && onPick(); }
+    el.scrollTop = 0;
+  };
+  el.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { Audio2.ui('toggle'); setTab(b.dataset.t); });
+  el.querySelectorAll('.ev').forEach(d => d.onclick = e => {
+    if (e.target.closest('.how')) return;
+    const k = d.dataset.k; Audio2.ui();
+    if (el.dataset.tab === 'custom' && EVENTS[k]) { G.pick = 'custom'; const i = G.custom.indexOf(k); if (i >= 0) G.custom.splice(i, 1); else G.custom.push(k); store.set('mr_custom', G.custom); }
     else G.pick = k;
     markPick(); onPick && onPick();
   });
-  el.querySelectorAll('.cbtn button').forEach(b => b.onclick = e => {
-    e.stopPropagation(); G.pick = 'custom';
+  el.querySelectorAll('.how').forEach(b => b.onclick = e => { e.stopPropagation(); howTo(b.dataset.how); });
+  el.querySelectorAll('.custbar button').forEach(b => b.onclick = e => {
+    e.stopPropagation(); G.pick = 'custom'; Audio2.ui('toggle');
     G.custom = b.dataset.a === 'all' ? Object.keys(EVENTS) : []; store.set('mr_custom', G.custom);
     markPick(); onPick && onPick();
   });
-  pickers.push(el); markPick();
+  pickers.push(el); setTab(tab0); markPick();
 }
 function markPick() {
   const cust = G.pick === 'custom';
@@ -391,42 +477,127 @@ function markPick() {
     d.classList.toggle('sel', k === G.pick || i >= 0);
     const o = d.querySelector('.ord'); if (o) o.textContent = i >= 0 ? i + 1 : '';
   });
-  document.querySelectorAll('.cust .cn').forEach(e => e.textContent = G.custom.length ? `(${G.custom.length})` : '');
-  document.querySelectorAll('.cust .cd').forEach(e => e.textContent = G.custom.length ? G.custom.map(k => EVENTS[k].name).join(' → ') : 'Choose this, then tap events below in the order you want to play them.');
-  document.querySelectorAll('.pks .ph').forEach(e => e.textContent = cust ? '- tap to add or remove from your custom programme' : '');
+  document.querySelectorAll('.custbar .cn').forEach(e => e.textContent = G.custom.length ? `${G.custom.length} selected` : '');
+  pickers.forEach(el => { if (cust && el.dataset.tab !== 'custom') { el.dataset.tab = 'custom'; el.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'custom')); } });
+  updateSubs();
 }
-function pickOk() { if (G.pick === 'custom' && !programFor('custom').length) { toast('Tap the events you want in your custom programme first'); return false; } return true; }
+function howTo(k) {
+  const E = EVENTS[k]; if (!E) return;
+  const p = { ks: 0, owner: Net.myId };
+  $('howBody').innerHTML = `<div class="hi">${E.icon}</div><h2>${esc(E.name)}</h2><p>${esc(E.desc)}</p><div class="keys">${inputLabel('tap', p)} <span>Tap</span> ${inputLabel('act', p)} <span>Action</span></div>`;
+  $('howto').classList.remove('hidden'); Audio2.ui();
+}
+$('howOk').onclick = () => { $('howto').classList.add('hidden'); Audio2.ui('back'); };
+$('howto').onclick = e => { if (e.target === $('howto')) $('howto').classList.add('hidden'); };
+function pickOk() { if (G.pick === 'custom' && !programFor('custom').length) { toast('Pick at least one event for your custom programme'); menuPage('pEvents'); return false; } return true; }
+function updateSubs() {
+  const nP = G.locals.length;
+  if ($('evSub')) $('evSub').textContent = pickName(G.pick);
+  if ($('plSub')) $('plSub').textContent = `${nP} player${nP > 1 ? 's' : ''} · ${G.cpuN} CPU`;
+  if ($('playSub')) { const n = programFor(G.pick).length; $('playSub').textContent = n > 1 ? `${n} events · ${nP + G.cpuN} athletes` : `${nP + G.cpuN} athletes · ${(EVENTS[programFor(G.pick)[0]] || {}).icon || ''}`; }
+}
+/* tappable number chips in place of sliders */
+function chipRow(el, n0, n1, val, onSet) {
+  el.innerHTML = Array.from({ length: n1 - n0 + 1 }, (_, i) => `<button data-v="${n0 + i}" class="${n0 + i === +val ? 'on' : ''}">${n0 + i}</button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => { Audio2.ui('toggle'); el.querySelectorAll('button').forEach(o => o.classList.toggle('on', o === b)); onSet(+b.dataset.v); });
+}
 function renderMenu() {
   const pl = $('plist');
-  pl.innerHTML = G.locals.map((l, i) => `<div class="prow"><span class="sw" data-i="${i}" style="background:${hex(l.color)}" title="Change colour"></span><input type="text" maxlength="16" value="${esc(l.name)}" data-i="${i}"><span class="keys">TAP <kbd>${KEYSETS[i].lt}</kbd> ACTION <kbd>${KEYSETS[i].la}</kbd></span>${i ? `<button class="x" data-i="${i}">✕</button>` : ''}</div>`).join('');
+  pl.innerHTML = G.locals.map((l, i) => `<div class="prow"><button class="sw" data-i="${i}" style="background:${hex(l.color)}" title="Change colour" aria-label="Change colour"></button><input type="text" maxlength="16" value="${esc(l.name)}" data-i="${i}" aria-label="Name"><span class="keys"><kbd>${KEYSETS[i].lt}</kbd><kbd>${KEYSETS[i].la}</kbd></span>${i ? `<button class="x" data-i="${i}" aria-label="Remove">✕</button>` : '<span class="x0"></span>'}</div>`).join('');
   pl.querySelectorAll('input').forEach(inp => inp.oninput = () => { G.locals[+inp.dataset.i].name = inp.value; store.set('mr_locals', G.locals); });
-  pl.querySelectorAll('.sw').forEach(sw => sw.onclick = () => { const l = G.locals[+sw.dataset.i]; l.color = COLORS[(COLORS.indexOf(l.color) + 1) % COLORS.length]; store.set('mr_locals', G.locals); renderMenu(); });
-  pl.querySelectorAll('.x').forEach(b => b.onclick = () => { G.locals.splice(+b.dataset.i, 1); store.set('mr_locals', G.locals); renderMenu(); });
+  pl.querySelectorAll('.sw').forEach(sw => sw.onclick = () => { const l = G.locals[+sw.dataset.i]; l.color = COLORS[(COLORS.indexOf(l.color) + 1) % COLORS.length]; store.set('mr_locals', G.locals); Audio2.ui('toggle'); renderMenu(); });
+  pl.querySelectorAll('.x').forEach(b => b.onclick = () => { G.locals.splice(+b.dataset.i, 1); store.set('mr_locals', G.locals); Audio2.ui('back'); renderMenu(); });
   $('addP').disabled = G.locals.length >= 4;
   $('cpuN').value = G.cpuN; $('cpuV').textContent = G.cpuN;
-  $('sndBtn').textContent = 'Sound: ' + (Audio2.muted ? 'off' : 'on');
+  chipRow($('cpuChips'), 0, 7, G.cpuN, v => { G.cpuN = v; $('cpuN').value = v; $('cpuV').textContent = v; store.set('mr_cpu', v); updateSubs(); });
+  $('botSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'skip') === !!G.skipBots));
   $('botBtn').textContent = 'Bot turns: ' + (G.skipBots ? 'skip' : 'watch');
+  updateSubs(); renderSettings();
+}
+/* ---- menu pages: home -> detail screens ---- */
+function menuPage(id) {
+  if (G.screen !== 'menu') { if (id === 'pSettings') { G.setBack = G.screen; show('menu'); } else return; }
+  document.querySelectorAll('#menu .mpage').forEach(p => p.classList.toggle('on', p.id === id));
+  $('menu').dataset.page = id; $('menu').scrollTop = 0;
+}
+document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { Audio2.init(); Audio2.ui(); menuPage(b.dataset.page); });
+document.querySelectorAll('#menu .back').forEach(b => b.onclick = () => {
+  Audio2.ui('back');
+  if (G.setBack && $('pSettings').classList.contains('on')) { const s = G.setBack; G.setBack = null; menuPage('home'); show(s); if (s === 'lobby') renderLobby(); return; }
+  menuPage('home');
+});
+document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startLocal());
+document.querySelectorAll('[data-settings]').forEach(b => b.onclick = () => { Audio2.ui(); menuPage('pSettings'); });
+$('setBtn').onclick = () => { Audio2.init(); Audio2.ui(); menuPage('pSettings'); };
+$('botSeg').querySelectorAll('button').forEach(b => b.onclick = () => { G.skipBots = b.dataset.v === 'skip'; store.set('mr_skipbots', G.skipBots); Audio2.ui('toggle'); renderMenu(); });
+
+/* ---- settings screen ---- */
+const ATMOS = [
+  { v: 'day', n: 'Day', bg: 'linear-gradient(160deg,#7cc3ff,#cfe9ff 60%,#58a84a 61%)' },
+  { v: 'golden', n: 'Golden', bg: 'linear-gradient(160deg,#ff9a52,#ffd59a 60%,#6f8a3a 61%)' },
+  { v: 'night', n: 'Night', bg: 'radial-gradient(circle at 80% 18%,#fff 0 3%,transparent 4%),linear-gradient(160deg,#050b24,#1b2a5a 60%,#1f4a2a 61%)' }
+];
+function renderSettings() {
+  const S = G.settings, body = $('setBody'); if (!body) return;
+  const seg = (key, opts) => `<div class="seg" data-set="${key}">${opts.map(([v, n]) => `<button data-v="${v}" class="${String(S[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  const tog = (key, on) => `<button class="tog${on ? ' on' : ''}" data-tog="${key}" role="switch" aria-checked="${on}"><i></i></button>`;
+  const lvl = (key) => `<div class="lvl" data-lvl="${key}">${[0.2, 0.4, 0.6, 0.8, 1].map((v, i) => `<button data-v="${v}" class="${S[key] >= v - 0.05 ? 'on' : ''}" style="height:${8 + i * 4}px" aria-label="${Math.round(v * 100)}%"></button>`).join('')}</div>`;
+  const rm = S.reduced != null ? S.reduced : matchMedia('(prefers-reduced-motion: reduce)').matches;
+  body.innerHTML = `
+    <div class="lbl">Atmosphere</div>
+    <div class="atm">${ATMOS.map(a => `<button data-v="${a.v}" class="${S.atmos === a.v ? 'on' : ''}"><span class="pv" style="background:${a.bg}"></span><b>${a.n}</b></button>`).join('')}</div>
+    <div class="lbl">Graphics</div>${seg('quality', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}
+    <div class="srow"><span>Sound</span>${tog('sound', S.sound)}</div>
+    <div class="srow${S.sound ? '' : ' dim'}"><span>Effects</span>${lvl('sfxVol')}</div>
+    <div class="srow${S.sound ? '' : ' dim'}"><span>Crowd</span>${lvl('musicVol')}</div>
+    <div class="srow"><span>Haptics</span>${tog('haptics', S.haptics)}</div>
+    <div class="srow"><span>Reduced motion</span>${tog('reduced', rm)}</div>
+    <div class="srow"><span>FPS counter</span>${tog('fps', S.fps)}</div>`;
+  body.querySelectorAll('.seg[data-set] button').forEach(b => b.onclick = () => { const k = b.parentNode.dataset.set; S[k] = b.dataset.v; saveSettings(); applySettings(k); Audio2.ui('toggle'); renderSettings(); });
+  body.querySelectorAll('.atm button').forEach(b => b.onclick = () => { S.atmos = b.dataset.v; saveSettings(); applySettings('atmos'); Audio2.ui(); renderSettings(); });
+  body.querySelectorAll('.tog').forEach(b => b.onclick = () => {
+    const k = b.dataset.tog; Audio2.init();
+    if (k === 'reduced') S.reduced = !rm; else S[k] = !S[k];
+    saveSettings(); applySettings(k === 'sound' ? 'sound' : 'x'); if (k === 'haptics' && S.haptics) FX.haptic(20);
+    Audio2.ui('toggle'); renderSettings();
+  });
+  body.querySelectorAll('.lvl button').forEach(b => b.onclick = () => { const k = b.parentNode.dataset.lvl; S[k] = +b.dataset.v; if (!S.sound) S.sound = true; saveSettings(); applySettings('sound'); Audio2.init(); Audio2.ui(); renderSettings(); });
 }
 function startLocal() {
   Audio2.init();
   Net.startLocal(); G.lobby = { players: [], seen: new Map(), hostId: Net.myId };
   if (!pickOk()) return;
+  Audio2.ui('go');
   const program = programFor(G.pick);
   hostStartSession(program);
 }
 
 /* ---------------- leaderboards ---------------- */
 function showBoards(key) {
-  key = key || 'sprint';
-  $('lbTabs').innerHTML = Object.keys(EVENTS).map(k => `<button data-k="${k}" class="${k === key ? 'on' : ''}">${EVENTS[k].icon} ${EVENTS[k].name}</button>`).join('');
-  $('lbTabs').querySelectorAll('button').forEach(b => b.onclick = () => showBoards(b.dataset.k));
+  key = key || G.lbKey || 'sprint'; G.lbKey = key;
+  $('lbTabs').innerHTML = Object.keys(EVENTS).map(k => `<button data-k="${k}" class="${k === key ? 'on' : ''}" title="${esc(EVENTS[k].name)}"><span>${EVENTS[k].icon}</span><em>${esc(EVENTS[k].name)}</em></button>`).join('');
+  $('lbTabs').querySelectorAll('button').forEach(b => b.onclick = () => { Audio2.ui('toggle'); showBoards(b.dataset.k); });
+  const on = $('lbTabs').querySelector('.on'); if (on && on.scrollIntoView) try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { }
   const list = (store.get('mr_lb_v1', {})[key]) || [];
-  $('lbTable').innerHTML = '<tr><th>#</th><th>Athlete</th><th>Date</th><th style="text-align:right">Mark</th></tr>' + (list.length ? list.map((e, i) => `<tr><td>${i < 3 ? `<span class="md m${i + 1}">${i + 1}</span>` : i + 1}</td><td>${esc(e.n)}</td><td class="muted">${e.d}</td><td class="v">${EVENTS[key].fmt(e.v)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">No marks yet - go set one!</td></tr>');
+  $('lbTable').innerHTML = `<tr><th></th><th>${esc(EVENTS[key].name)}</th><th></th><th style="text-align:right">Mark</th></tr>` + (list.length ? list.map((e, i) => `<tr style="animation-delay:${i * 0.04}s"><td>${i < 3 ? `<span class="md m${i + 1}">${i + 1}</span>` : `<span class="rk">${i + 1}</span>`}</td><td>${esc(e.n)}</td><td class="muted">${e.d}</td><td class="v">${EVENTS[key].fmt(e.v)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">No marks yet. Go set one!</td></tr>');
   show('boards');
 }
 
 /* ---------------- input ---------------- */
 function localParts() { return G.parts.filter(p => p.owner === Net.myId && !p.cpu); }
+/* device-aware key label for hints: keyboard key, touch button or gamepad button */
+const PAD_ICON = { tap: '<kbd class="pad a">A</kbd>', act: '<kbd class="pad b">B</kbd>' };
+function inputLabel(kind, p) {
+  kind = kind === 'tap' ? 'tap' : 'act';
+  const ks = (p && p.ks) || 0;
+  if (ks === 0 && G.input === 'pad') return PAD_ICON[kind];
+  if (ks === 0 && G.input === 'touch') return `<kbd class="tch ${kind}">${kind === 'tap' ? 'TAP' : 'ACTION'}</kbd>`;
+  const k = KEYSETS[ks]; return `<kbd>${kind === 'tap' ? k.lt : k.la}</kbd>`;
+}
+window.inputLabel = inputLabel;
+function setInput(kind) { if (G.input === kind) return; G.input = kind; document.body.dataset.input = kind; touchVis(); }
+document.body.dataset.input = G.input;
+const held = new Set();   // keys currently held down (released on blur so nothing sticks)
 function route(code, down, e) {
   if (!G.ev) return false;
   let hit = false;
@@ -438,46 +609,114 @@ function route(code, down, e) {
   });
   return hit;
 }
+function releaseAll() {
+  held.forEach(code => { try { route(code, false); } catch (e) { } }); held.clear();
+  touchHeld.forEach((n, kind) => { if (n > 0 && kind === 'act') padInput(0, 'act', false); }); touchHeld.clear();
+  document.querySelectorAll('#touch button.down').forEach(b => b.classList.remove('down'));
+  padPrev.length = 0;
+}
 addEventListener('keydown', e => {
-  if (e.target && e.target.tagName === 'INPUT') return;
-  Audio2.init();
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  Audio2.init(); if (!e.repeat) setInput('kb');
+  if (e.code === 'Escape' && !$('howto').classList.contains('hidden')) { $('howto').classList.add('hidden'); return; }
   if (e.code === 'Escape' && G.ev && !$('skipBtn').classList.contains('hidden')) { skipBots(); return; }
+  if (e.code === 'Escape' && G.screen === 'menu' && $('menu').dataset.page && $('menu').dataset.page !== 'home') { const b = document.querySelector('#menu .mpage.on .back'); b && b.click(); return; }
   if (e.code === 'Enter' && G.screen === 'results' && Net.host) { hostContinue(); return; }
   if (e.repeat) { if (G.ev && /Key|Arrow|Space/.test(e.code)) e.preventDefault(); return; }
   if (Cine.skip() || Replay.skip()) { e.preventDefault(); return; }
-  if (route(e.code, true, e)) e.preventDefault();
+  if (route(e.code, true, e)) { held.add(e.code); e.preventDefault(); }
 });
-addEventListener('keyup', e => { if (e.target && e.target.tagName === 'INPUT') return; if (route(e.code, false, e)) e.preventDefault(); });
-function touchVis() { const coarse = matchMedia('(pointer:coarse)').matches; $('touch').classList.toggle('hidden', !(coarse && G.screen === 'hud' && localParts().length)); }
+addEventListener('keyup', e => { if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return; held.delete(e.code); if (route(e.code, false, e)) e.preventDefault(); });
+addEventListener('blur', releaseAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+function touchVis() {
+  const coarse = matchMedia('(pointer:coarse)').matches || G.input === 'touch';
+  const on = coarse && G.screen === 'hud' && localParts().length > 0;
+  $('touch').classList.toggle('hidden', !on); document.body.classList.toggle('touchui', on);
+}
+/* one entry point for touch + gamepad: player index i (0 = player 1) */
+function padInput(i, kind, down, ts) {
+  const lp = localParts(); const p = lp[i] || (i === 0 ? null : null);
+  if (!p || !G.ev) return;
+  if (kind === 'tap') { if (down) G.ev.input(p, 'tap', true, ts); } else G.ev.input(p, 'act', down, ts);
+}
+const touchHeld = new Map(); // kind -> number of fingers down (hold mechanics with multi-touch)
 function touchBtn(el, kind) {
   // pointer events: every finger / click is its own press, so fast two-finger mashing all counts
-  const go = down => ev => { ev.preventDefault(); Audio2.init(); if (down) try { el.setPointerCapture(ev.pointerId); } catch (e) { } if (down && (Cine.skip() || Replay.skip())) return; const p = localParts()[0]; if (p && G.ev) { if (kind === 'tap') { if (down) G.ev.input(p, 'tap', true, ev.timeStamp); } else G.ev.input(p, 'act', down, ev.timeStamp); } };
-  el.addEventListener('pointerdown', go(true)); el.addEventListener('pointerup', go(false)); el.addEventListener('pointercancel', go(false));
+  const ptrs = new Set();
+  const down = ev => {
+    ev.preventDefault(); Audio2.init(); setInput('touch');
+    try { el.setPointerCapture(ev.pointerId); } catch (e) { }
+    ptrs.add(ev.pointerId); el.classList.remove('down'); void el.offsetWidth; el.classList.add('down');
+    FX.haptic(kind === 'tap' ? 6 : 12);
+    if (Cine.skip() || Replay.skip()) return;
+    if (kind === 'tap') padInput(0, 'tap', true, ev.timeStamp);
+    else { const n = (touchHeld.get(kind) || 0) + 1; touchHeld.set(kind, n); if (n === 1) padInput(0, 'act', true, ev.timeStamp); }
+  };
+  const up = ev => {
+    if (!ptrs.has(ev.pointerId)) return; ptrs.delete(ev.pointerId);
+    if (!ptrs.size) el.classList.remove('down');
+    if (kind !== 'tap') { const n = Math.max(0, (touchHeld.get(kind) || 0) - 1); touchHeld.set(kind, n); if (n === 0) padInput(0, 'act', false, ev.timeStamp); }
+  };
+  el.addEventListener('pointerdown', down); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
   el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });   // no double-tap zoom / ghost clicks
 }
 touchBtn($('tTap'), 'tap'); touchBtn($('tAct'), 'act');
-$('c').addEventListener('pointerdown', () => { Cine.skip() || Replay.skip(); });
+$('c').addEventListener('pointerdown', e => { if (e.pointerType === 'touch') setInput('touch'); Cine.skip() || Replay.skip(); });
+
+/* ---- gamepads: A = TAP, B or X = ACTION (pad 1 -> player 1, pad 2 -> player 2…), Start = skip / continue ---- */
+const padPrev = [];
+function pollPads() {
+  if (!navigator.getGamepads) return;
+  let pads; try { pads = navigator.getGamepads(); } catch (e) { return; }
+  if (!pads) return;
+  let slot = 0;
+  for (let gi = 0; gi < pads.length; gi++) {
+    const gp = pads[gi]; if (!gp || !gp.connected) continue;
+    const i = slot++, b = gp.buttons, pr = padPrev[i] || (padPrev[i] = { a: false, act: false, st: false, any: false });
+    const pressed = n => !!(b[n] && (b[n].pressed || b[n].value > 0.5));
+    const a = pressed(0), act = pressed(1) || pressed(2) || pressed(5) || pressed(7), st = pressed(9) || pressed(8), any = a || act || st || pressed(3);
+    const ts = performance.now();
+    if (any && !pr.any) { Audio2.init(); setInput('pad'); }
+    if ((a && !pr.a) || (st && !pr.st)) {
+      if (Cine.skip() || Replay.skip()) { /* skipped */ }
+      else if (G.ev && a && !pr.a) padInput(i, 'tap', true, ts);
+      else if (G.screen === 'results' && Net.host && G.cer && !G.cer.cine) hostContinue();
+      else if (G.screen === 'menu' && st && !pr.st && i === 0) startLocal();
+    }
+    if (act !== pr.act && G.ev) padInput(i, 'act', act, ts);
+    pr.a = a; pr.act = act; pr.st = st; pr.any = any;
+  }
+}
+addEventListener('gamepadconnected', e => { toast('Controller connected · A = Tap, B = Action'); setInput('pad'); });
+addEventListener('gamepaddisconnected', () => { toast('Controller disconnected'); releaseAll(); });
 
 /* ---------------- menu wiring ---------------- */
-$('addP').onclick = () => { if (G.locals.length >= 4) return; const used = G.locals.map(l => l.color); G.locals.push({ name: 'Player ' + (G.locals.length + 1), color: COLORS.find(c => !used.includes(c)) }); store.set('mr_locals', G.locals); renderMenu(); };
+$('addP').onclick = () => { if (G.locals.length >= 4) return; const used = G.locals.map(l => l.color); G.locals.push({ name: 'Player ' + (G.locals.length + 1), color: COLORS.find(c => !used.includes(c)) }); store.set('mr_locals', G.locals); Audio2.ui(); renderMenu(); };
 $('cpuN').oninput = () => { G.cpuN = +$('cpuN').value; $('cpuV').textContent = G.cpuN; store.set('mr_cpu', G.cpuN); };
+chipRow($('cpuChips2'), 0, 7, $('cpuN2').value, v => { $('cpuN2').value = v; $('cpuV2').textContent = v; pushLobby(); });
 $('cpuN2').oninput = () => { $('cpuV2').textContent = $('cpuN2').value; pushLobby(); };
 $('startBtn').onclick = startLocal;
-$('hostBtn').onclick = () => { Audio2.init(); hostOnline(); };
-$('joinBtn').onclick = () => { Audio2.init(); joinOnline($('codeIn').value); };
+$('hostBtn').onclick = () => { Audio2.init(); Audio2.ui(); hostOnline(); };
+$('joinBtn').onclick = () => { Audio2.init(); Audio2.ui(); joinOnline($('codeIn').value); };
 $('codeIn').onkeydown = e => { if (e.key === 'Enter') joinOnline($('codeIn').value); };
-$('lbBtn').onclick = () => showBoards();
-$('lbClose').onclick = () => { show('menu'); };
-$('sndBtn').onclick = () => { Audio2.init(); Audio2.toggle(); renderMenu(); };
+$('codeIn').oninput = () => { const v = $('codeIn').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (v !== $('codeIn').value) $('codeIn').value = v; };
+$('lbBtn').onclick = () => { Audio2.init(); Audio2.ui(); showBoards(); };
+$('lbClose').onclick = () => { Audio2.ui('back'); show('menu'); };
+$('sndBtn') && ($('sndBtn').onclick = () => { Audio2.init(); G.settings.sound = !G.settings.sound; saveSettings(); applySettings('sound'); renderMenu(); });
 $('botBtn').onclick = () => { G.skipBots = !G.skipBots; store.set('mr_skipbots', G.skipBots); renderMenu(); };
 $('copyBtn').onclick = () => { const v = $('lobLink').value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Invite link copied!'), () => { $('lobLink').select(); document.execCommand('copy'); toast('Invite link copied!'); }); };
-$('leaveBtn').onclick = () => leaveOnline('');
-$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; if (!pickOk()) return; hostStartSession(programFor(G.pick)); };
+$('leaveBtn').onclick = () => { Audio2.ui('back'); leaveOnline(''); };
+$('lobStart').onclick = () => { Audio2.init(); if (!Net.host) return; if (!pickOk()) return; Audio2.ui('go'); hostStartSession(programFor(G.pick)); };
 $('resNext').onclick = hostContinue;
 /* skipping only ever touches bots: friends' turns always play out */
-function skipBots() { G.skipBots = true; store.set('mr_skipbots', true); $('skipBtn').classList.add('hidden'); toast('Skipping bot turns (change it on the menu)'); if (G.ev && G.ev.skipNow) G.ev.skipNow(); }
+function skipBots() { G.skipBots = true; store.set('mr_skipbots', true); $('skipBtn').classList.add('hidden'); toast('Skipping bot turns (change it in Players)'); if (G.ev && G.ev.skipNow) G.ev.skipNow(); }
 $('skipBtn').onclick = skipBots;
+// soft UI tick on hover for pointer devices
+document.addEventListener('pointerover', e => { if (e.pointerType === 'mouse' && e.target.closest && e.target.closest('.hcard,.ev,.bigopt')) { const t = e.target.closest('.hcard,.ev,.bigopt'); if (t !== G._hov) { G._hov = t; Audio2.ctx && Audio2.ui('hover'); } } });
 eventCards($('events')); eventCards($('events2'), () => pushLobby());
+applySettings();
 renderMenu();
 
 /* ---------------- menu decoration: joggers + orbiting camera ---------------- */
@@ -525,8 +764,9 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   const t = World.time;
-  const sdt = dt * G.timeScale;
+  const sdt = dt * G.timeScale * (window.FX ? FX.tick(dt) : 1);
   lastFrame = now;
+  pollPads();
   // event may need a few sub-steps when fast-forwarding
   if (Replay.active) Replay.update(dt);
   else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }

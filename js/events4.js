@@ -14,6 +14,7 @@ BW.XH = BW.FX + 8;                       // the ball starts to hook here (end of
 BW.HOOK = 0.55;                          // lateral acceleration at full spin, m/s²
 BW.STEER = 0.9;                          // lateral acceleration at full steer while rolling, m/s²
 BW.VMAX = 8.6;
+const BW_STEER_EASE = 9;                 // how fast the ball's steer follows your input (1/s)
 BW.PINS = (() => { const a = []; for (let r = 0; r < 4; r++) for (let i = 0; i <= r; i++) a.push([BW.HEAD + r * BW.ROW, BW.LZ + (i - r / 2) * BW.SP]); return a; })();
 
 Object.assign(POSES, {
@@ -179,6 +180,8 @@ function bowlNext(rolls, last) {
 
 const BW_PH = ['wait', 'aim', 'spin', 'swing', 'run', 'roll', 'show'];
 const BW_PG = [0.8, 0.93];   // green zone of the power meter
+const BW_PP = [0.845, 0.89]; // perfect band inside it
+const BW_POCKET = (BW.LZ + 0.065 - (BW.LZ - 0.5));   // aim-meter value of the 1-3 pocket
 class BowlEv extends TurnEv {
   constructor(parts, seed, ctx) {
     super(parts, seed, ctx);
@@ -191,12 +194,25 @@ class BowlEv extends TurnEv {
     // aim guide: dots along the predicted line
     this.dots = new THREE.InstancedMesh(new THREE.CircleGeometry(0.022, 10).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.85 }), 36);
     this.dots.visible = false; World.scene.add(this.dots); this.objs.push(this.dots); this.dm = new THREE.Object3D();
+    this.trailFx = EB.trail(this.ball, 0xffffff, { width: 0.06, n: 26 }); this.trailFx.stop();
     this.lineup();
     // steering: A / D or arrow keys, or the mouse (or a finger) left and right of the screen centre
-    this.keys = { l: 0, r: 0 }; this.mx = null;
+    // the raw input is a target; the ball's steer eases toward it (smooth, no jumps)
+    this.keys = { l: 0, r: 0 }; this.mx = null; this.drag = null;
     this.onKey = e => { const d = e.type === 'keydown' ? 1 : 0; if (e.code === 'KeyA' || e.code === 'ArrowLeft') this.keys.l = d; if (e.code === 'KeyD' || e.code === 'ArrowRight') this.keys.r = d; };
-    this.onMove = e => { if (e.pointerType === 'touch' && !e.isPrimary) return; this.mx = clamp((e.clientX / innerWidth - 0.5) * 2.4, -1, 1); this.mt = performance.now(); };
-    addEventListener('keydown', this.onKey); addEventListener('keyup', this.onKey); addEventListener('pointermove', this.onMove);
+    const onTouchUi = e => e.target && e.target.closest && e.target.closest('#touch, button, .btn');
+    this.onMove = e => {
+      if (onTouchUi(e)) return;
+      if (e.pointerType === 'touch') {
+        // touch: drag left/right from where the finger went down (relative), any finger outside the buttons
+        if (!this.drag || this.drag.id !== e.pointerId) return;
+        this.mx = clamp((e.clientX - this.drag.x0) / (innerWidth * 0.22), -1, 1);
+      } else this.mx = clamp((e.clientX / innerWidth - 0.5) * 2.4, -1, 1);
+      this.mt = performance.now();
+    };
+    this.onDown = e => { if (e.pointerType === 'touch' && !onTouchUi(e)) { this.drag = { id: e.pointerId, x0: e.clientX }; this.mx = 0; } };
+    this.onUp = e => { if (this.drag && this.drag.id === e.pointerId) { this.drag = null; this.mx = 0; } };
+    addEventListener('keydown', this.onKey); addEventListener('keyup', this.onKey); addEventListener('pointermove', this.onMove); addEventListener('pointerdown', this.onDown); addEventListener('pointerup', this.onUp); addEventListener('pointercancel', this.onUp);
     ctx.hud.title(this.name);
     World.drawScreen('BOWLING', parts.map(p => [p.name, '']), '5 frames · strikes and spares score bonus pins');
     const B = BW;
@@ -216,7 +232,7 @@ class BowlEv extends TurnEv {
   lineup() { this.parts.forEach((p, i) => { if (p === this.active) return; p.ath.g.position.set(BW.FX - 5.4 - (i % 4) * 0.8, 0, BW.LZ - 1.6 - Math.floor(i / 4) * 0.8); p.ath.face(Math.PI / 2); p.ath.g.position.y = 0; }); }
   /* ---- bots: roll at a target line, then steer toward where they think the pocket is ---- */
   botBall(p, standing) {
-    const r = this.rnd, sk = p.skill || 0.6, full = standing.every(v => v);
+    const r = this.rnd, sk = EB.botForm(this, p), full = standing.every(v => v);
     let target;
     if (full) target = BW.LZ + 0.065;   // the 1-3 pocket
     else { let sz = 0, n = 0; standing.forEach((v, i) => { if (v) { sz += BW.PINS[i][1]; n++; } }); target = n ? sz / n : BW.LZ; }
@@ -256,7 +272,8 @@ class BowlEv extends TurnEv {
     const p = s.p; s.ph = 'aim'; s.t = 0; s.sim = null; s.res = null; s.sent = false; s.bot = null;
     s.resSent = false; s.lastSend = 0; s.steerOut = []; s.steerSent = 0; s.sched = []; s.inp = null; s.msg = '';
     p.ath.g.position.set(BW.FX - 3.6, 0, BW.LZ - 0.22); p.ath.face(Math.PI / 2); p.ath.setPose(POSES.bowlHold);
-    this.holdBall(true);
+    this.holdBall(true); this.trailFx.stop(); this.hud = null;
+    EB.hintOnce(this, p, 'aim', '{TAP} locks your line · {ACTION} in the green');
     if (p.cpu && this.ctx.isOwner(p)) s.bot = this.botBall(p, s.standing);
   }
   holdBall(on) {
@@ -273,22 +290,23 @@ class BowlEv extends TurnEv {
   /* meters: aim and spin sweep, the swing goes up and down */
   input(p, kind, down) {
     const s = this.st; if (!s || s.p !== p || !this.ctx.isOwner(p) || !down || p.cpu || Cine.active) return;
-    if (kind === 'tap' && s.ph === 'aim' && s.t > 0.3) { s.tz = BW.LZ - 0.5 + s.u; s.ph = 'swing'; s.t = 0; Audio2.tap(); }
+    if (kind === 'tap' && s.ph === 'aim' && s.t > 0.3) { s.tz = BW.LZ - 0.5 + s.u; s.ph = 'swing'; s.t = 0; Audio2.tap(); if (this.mtr) this.mtr.flash('good'); }
     else if (kind === 'act' && s.ph === 'swing' && s.t > 0.2) {
       // the power needle: green = full, clean power; over the top = fast but it sprays off line
       const u = s.u, over = Math.max(0, u - BW_PG[1]), clean = u >= BW_PG[0] && !over;
       const spd = 4.6 + 4.2 * Math.min(u, BW_PG[1]) / BW_PG[1] + over * 2, tz = s.tz + over * 1.6 * (s.rise ? 1 : -1);
       this.throwBall(s, { tz, hook: 0, spd });
-      if (!clean && this.card) this.card.flash();
-      TV.pop(clean ? 'PERFECT POWER' : over ? 'OVERPOWERED!' : 'A BIT SOFT', clean ? 'green small' : 'red small', 700);
+      const g = clean ? (u >= BW_PP[0] && u <= BW_PP[1] ? 'perfect' : 'great') : over ? 'miss' : 'good';
+      EB.judge(p, g, over ? 'Over' : !clean ? 'Soft' : null); if (this.mtr) this.mtr.flash(g);
     }
+    else if (kind === 'act' && s.ph === 'aim' && s.t > 0.3) { EB.snd('tick'); if (this.mtr) this.mtr.flash('miss'); }
   }
   throwBall(s, inp) { if (s.sent) return; s.sent = true; this.ctx.send({ t: 'ex', k: 'bowl', pid: s.p.id, b: s.rolls.length, tz: +inp.tz.toFixed(4), hook: +clamp(inp.hook, -1, 1).toFixed(4), spd: +inp.spd.toFixed(4) }); }
   msg2(m) {
     const s = this.st; if (m.t !== 'ex' || !s || s.p.id !== m.pid || m.b !== s.rolls.length) return;
     if (m.k === 'bowl' && !s.sim && s.ph !== 'show') {
       s.inp = m; s.ph = 'run'; s.t = 0; s.tz = m.tz; s.hook = m.hook; s.sched = s.sched || []; s.lastSteer = 0;
-      this.dots.visible = false; Audio2.whoosh();
+      this.dots.visible = false; EB.snd('whoosh', 0.6);
     } else if (m.k === 'bres') { s.res = m; }
     else if (m.k === 'steer' && !this.ctx.isOwner(s.p)) { s.sched = (s.sched || []).concat(m.ev); }
   }
@@ -325,13 +343,17 @@ class BowlEv extends TurnEv {
       World.camTo(V3(B.FX - 5.2, 1.4, B.LZ + 1.6), V3(B.FX, 0.6, B.LZ), 4, 40);
       if (u >= 1) {
         s.ph = 'roll'; s.t = 0; this.holdBall(false); s.sim = new BowlSim(s.standing, s.inp.tz, s.inp.hook, s.inp.spd); s.acc = 0; s.crash = false;
-        s.steerOut = []; s.steerSent = 0; this.mx = null; this.mt = 0; s.mx0 = null;
+        s.steerOut = []; s.steerSent = 0; this.mx = this.drag ? 0 : null; this.mt = 0; s.mx0 = null; s.sm = 0;
+        this.trailFx.start(); this.trailFx.r.col.setHex(p.color).lerp(new THREE.Color(0xffffff), 0.5);
+        EB.snd('impact', 0.25); EB.shake(0.04, 0.12);
+        if (owned && !p.cpu) EB.hintOnce(this, p, 'steer', matchMedia('(pointer:coarse)').matches ? 'Drag to steer' : 'Steer: mouse or A / D');
         if (owned && p.cpu) s.sim.ctrl = this.botCtrl(s.bot || this.botBall(p, s.standing));
         else if (owned) s.sim.ctrl = sim => {
-          // local player: keys win, otherwise the mouse / finger once it has moved
-          let v = this.keys.r - this.keys.l;
-          if (!v && this.mx != null) v = this.mx;
-          v = Math.round(clamp(v, -1, 1) * 20) / 20;
+          // local player: keys win, otherwise the mouse / finger once it has moved; the steer eases toward the input
+          let tgt = this.keys.r - this.keys.l;
+          if (!tgt && this.mx != null) tgt = this.mx;
+          s.sm += (clamp(tgt, -1, 1) - s.sm) * (1 - Math.exp(-BW_STEER_EASE / 240));
+          const v = Math.round(s.sm * 20) / 20;
           if (v !== sim.steer) { sim.steer = v; s.steerOut.push([sim.si, v]); }
         };
         else s.sim.ctrl = sim => { const q = s.sched; let v = sim.steer; for (let i = 0; i < q.length; i++) if (q[i][0] <= sim.si) v = q[i][1]; sim.steer = v; };
@@ -347,19 +369,31 @@ class BowlEv extends TurnEv {
       this.ball.visible = !b.gone || b.x < B.PIT + 0.3;
       this.ball.position.set(b.x, b.gut ? 0.06 : 0.11 + B.BR, b.z);
       this.ball.rotation.z -= Math.sqrt(b.vx * b.vx + b.vz * b.vz) * dt / B.BR;
-      if (sim.hit && !s.crash) { s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6); }
+      if (sim.hit && !s.crash) {
+        s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6);
+        const sp = Math.sqrt(b.vx * b.vx + b.vz * b.vz);
+        EB.snd('impact', 0.4 + sp * 0.05); EB.shake(0.08 + sp * 0.02, 0.3); EB.hitstop(45);
+        EB.shards(BW.HEAD, 0.25, b.z, 10, [0xffffff, 0xd01818], { speed: 2.2, size: 0.018, dx: 2 });
+        EB.dust(BW.HEAD + 0.2, 0.12, b.z, 4, 0xf0e6d0, { speed: 0.8, size: 0.25, life: 0.6, up: 0.4 });
+      }
+      let down = 0;
       sim.p.forEach((q, i) => {
         const m = this.pins[i]; if (q.st === 3) return;
         if (q.st === 2) { m.visible = false; return; }
-        m.position.set(q.x, 0.11, q.z);
         if (q.ft >= 0) {
-          const k = clamp((sim.t - q.ft) / 0.32, 0, 1), tilt = k * k * Math.PI / 2;
-          m.rotation.y = Math.atan2(-q.dz, q.dx) + (sim.t - q.ft) * Math.sqrt(q.vx * q.vx + q.vz * q.vz) * 2;
-          m.inner.rotation.z = -tilt; m.inner.position.y = Math.sin(tilt) * 0.05;
-        }
+          down++;
+          // visual only (the count comes from the sim): pins hop, tumble and clatter down
+          if (q.hop == null) { const v = Math.sqrt(q.vx * q.vx + q.vz * q.vz); q.hop = Math.min(0.32, v * 0.07); q.flip = v > 2.6 ? Math.PI * 2 * Math.min(2, Math.round(v / 3)) : 0; q.ht = 0.28 + q.hop; }
+          const e = sim.t - q.ft, k = clamp(e / 0.32, 0, 1), tilt = k * k * Math.PI / 2, kh = clamp(e / q.ht, 0, 1);
+          m.position.set(q.x, 0.11 + q.hop * 4 * kh * (1 - kh), q.z);
+          m.rotation.y = Math.atan2(-q.dz, q.dx) + e * Math.sqrt(q.vx * q.vx + q.vz * q.vz) * 2;
+          m.inner.rotation.z = -tilt - q.flip * (1 - (1 - kh) * (1 - kh)); m.inner.position.y = Math.sin(tilt) * 0.05;
+        } else m.position.set(q.x, 0.11, q.z);
       });
-      if (b.x < B.HEAD - 3.2) World.camTo(V3(b.x - 3.2, 0.85, B.LZ + 0.25), V3(b.x + 7, 0.2, B.LZ), 5, 38);
-      else World.camTo(V3(B.HEAD - 1.9, 1.15, B.LZ + 0.62), V3(B.HEAD + 0.35, 0.15, B.LZ), 3.5, 40);
+      if (down > (s.down || 0)) { if (down - (s.down || 0) >= 1 && s.t - (s.clk || 0) > 0.05) { s.clk = s.t; Audio2.hurdle(); } s.down = down; }
+      if (b.gone || b.gut) this.trailFx.stop();
+      if (b.x < B.HEAD - 3.2) EB.cam(b.x - 3.2, 0.85, B.LZ + 0.25 + (b.z - B.LZ) * 0.5, b.x + 7, 0.2, B.LZ + (b.z - B.LZ) * 0.3, 5, 38);
+      else EB.cam(B.HEAD - 1.9, 1.15, B.LZ + 0.62, B.HEAD + 0.35, 0.15, B.LZ, 3.5, 40);
       if (sim.done) {
         if (owned && !s.resSent) { s.resSent = true; this.ctx.send({ t: 'ex', k: 'bres', pid: p.id, b: s.rolls.length, mask: sim.standing().join('') }); }
         if (s.res) this.showResult(s);
@@ -372,15 +406,24 @@ class BowlEv extends TurnEv {
     }
     // spectators can arrive at 'show' without their own sim finishing (missed messages): the result is authoritative
     if (s.res && s.ph !== 'show' && s.ph !== 'roll' && s.res.b === s.rolls.length) this.showResult(s);
-    // HUD
+    // HUD: one meter per phase (line, power, steer) and a short status
     const c = this.card;
     if (c) {
       c.speed(s.rolls.length ? bowlMarks(s.rolls) : '');
-      const me = this.ctx.isLocalHuman(p);
-      if (s.ph === 'aim') { c.meterShow(true); c.zones(0.47, 0.53, '#2a3242', '#2a3242'); c.needle(s.u); c.status(me ? `<b>AIM</b> - ${this.ctx.keyName(p, 'tap')} to lock your line` : 'Lining up…'); }
-      else if (s.ph === 'swing') { c.meterShow(true); c.zones(BW_PG[0], BW_PG[1]); c.needle(s.u); c.status(`Power <b>${Math.round(s.u * 100)}%</b> - ` + (me ? `${this.ctx.keyName(p, 'act')} in the green` : 'swinging…')); }
-      else if (s.ph === 'roll' && s.sim && !s.sim.b.gut && s.sim.b.x < BW.HEAD - 0.25) { c.meterShow(true); c.zones(0.48, 0.52, '#2a3242', '#2a3242'); c.needle((s.sim.steer + 1) / 2); c.status(me ? '<b>STEER!</b> mouse ◀ ▶ or <kbd>A</kbd> / <kbd>D</kbd>' : 'Steering…'); }
-      else { c.meterShow(false); c.status(s.ph === 'show' && s.msg ? s.msg : 'Rolling…'); }
+      const steering = s.ph === 'roll' && s.sim && !s.sim.b.gut && s.sim.b.x < BW.HEAD - 0.25;
+      const want = s.ph === 'aim' ? 'aim' : s.ph === 'swing' ? 'pow' : steering ? 'steer' : null;
+      if (want !== this.hud) {
+        this.hud = want;
+        if (want === 'aim') EB.meter(this, { kind: 'needle', zones: [{ from: BW_POCKET - 0.07, to: BW_POCKET + 0.07, cls: 'good' }, { from: BW_POCKET - 0.025, to: BW_POCKET + 0.025, cls: 'perfect' }], label: 'Line', ticks: [0.5] });
+        else if (want === 'pow') EB.meter(this, { kind: 'bar', zones: [{ from: 0, to: BW_PG[0], cls: 'cold' }, { from: BW_PG[0], to: BW_PG[1], cls: 'good' }, { from: BW_PP[0], to: BW_PP[1], cls: 'perfect' }, { from: BW_PG[1], to: 1, cls: 'bad' }], label: 'Power' });
+        else if (want === 'steer') EB.meter(this, { kind: 'needle', zones: [{ from: 0.47, to: 0.53, cls: 'ok' }], label: 'Steer', ticks: [0.25, 0.5, 0.75] });
+        else if (this.mtr) { this.mtr.destroy(); this.mtr = null; }
+      }
+      const M = this.mtr;
+      if (want === 'aim' && M) { M.set(s.u); c.status(''); }
+      else if (want === 'pow' && M) { M.set(s.u).value(Math.round(s.u * 100) + '%'); c.status(''); }
+      else if (want === 'steer' && M) { M.set((s.sim.steer + 1) / 2); c.status(''); }
+      else c.status(s.ph === 'show' && s.msg ? s.msg : '');
     }
   }
   showResult(s) {
@@ -393,13 +436,15 @@ class BowlEv extends TurnEv {
     const first = s.rolls.length === 1 || (s.last && (s.rolls[s.rolls.length - 2] === 10 || bowlNext(s.rolls.slice(0, -1), true) === 'full'));
     const left = after.reduce((a, b) => a + b, 0);
     let msg, cls = 'gold', mood = 1;
-    if (first && n === 10) { msg = 'STRIKE!'; Audio2.cheer(1.4); World.excite(1); }
-    else if (!first && left === 0) { msg = 'SPARE!'; Audio2.cheer(1.0); World.excite(0.8); }
-    else if (n === 0) { msg = s.sim && s.sim.b.gut ? 'GUTTER BALL' : 'MISS'; cls = 'red'; mood = -1; Audio2.ooh(); }
-    else if (first && left >= 2 && this.split(after)) { msg = 'SPLIT! ' + n; cls = 'red'; mood = 0; Audio2.ooh(); }
-    else { msg = n + (n === 1 ? ' PIN' : ' PINS'); cls = 'small'; mood = 0; }
+    if (first && n === 10) { msg = 'Strike'; Audio2.cheer(1.4); World.excite(1); EB.flash('rgba(255,220,120,0.3)', 200); EB.shake(0.18, 0.3); }
+    else if (!first && left === 0) { msg = 'Spare'; Audio2.cheer(1.0); World.excite(0.8); }
+    else if (n === 0) { msg = s.sim && s.sim.b.gut ? 'Gutter' : 'Miss'; cls = 'red'; mood = -1; EB.snd('aww'); }
+    else if (first && left >= 2 && this.split(after)) { msg = 'Split'; cls = 'red'; mood = 0; Audio2.ooh(); }
+    else { msg = n + (n === 1 ? ' pin' : ' pins'); cls = 'white'; mood = 0; }
     s.mood = mood; s.msg = `<b>${msg}</b>`;
-    TV.pop(msg, cls, 1500);
+    if (cls === 'white') EB.judge(s.p, n >= 7 ? 'good' : 'miss', msg);
+    else EB.big(msg, cls, msg === 'Split' ? n + ' pins' : '', 1500);
+    this.trailFx.stop();
   }
   split(after) {
     // head pin down and two standing pins with an empty pin spot between them (same row or adjacent rows)
@@ -424,10 +469,10 @@ class BowlEv extends TurnEv {
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || !['aim', 'spin', 'swing'].includes(s.ph)) return {}; return { [s.p.id]: [BW_PH.indexOf(s.ph), +s.u.toFixed(3), +s.tz.toFixed(3)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || !['aim', 'spin', 'swing'].includes(s.ph)) return; const ph = BW_PH[a[0]]; if (['aim', 'spin', 'swing'].includes(ph)) { if (ph !== s.ph) s.t = 0; s.ph = ph; s.u = a[1]; if (ph !== 'aim') s.tz = a[2]; } }
   replay() { return false; }
-  dispose() { super.dispose(); if (this.ball.parent) this.ball.parent.remove(this.ball); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); removeEventListener('pointermove', this.onMove); }
+  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); this.trailFx.dispose(); if (this.ball.parent) this.ball.parent.remove(this.ball); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); removeEventListener('pointermove', this.onMove); removeEventListener('pointerdown', this.onDown); removeEventListener('pointerup', this.onUp); removeEventListener('pointercancel', this.onUp); }
 }
 
-EVENTS.bowling = { name: 'Bowling', icon: '🎳', desc: 'TAP to aim, ACTION on the power meter, then steer the rolling ball with the mouse or A / D. 5 frames.', make: (p, s, c) => new BowlEv(p, s, c), order: 'desc', unit: 'pins', fmt: v => v + ' pins',
+EVENTS.bowling = { name: 'Bowling', icon: '🎳', desc: 'Lock your line, hit the power, steer the ball. 5 frames.', make: (p, s, c) => new BowlEv(p, s, c), order: 'desc', unit: 'pins', fmt: v => v + ' pins',
   tv: { cols: [{ h: 'FRAMES', cls: 'num', w: 150 }, { h: 'SCORE', cls: 'tot', w: 64 }, { h: 'PTS', cls: 'num', w: 40 }], cells: r => [r.att || '', r.val != null ? r.val : r.note, r.pts || 0] } };
 PROGRAMS.skill.ev.push('bowling'); PROGRAMS.skill.name = 'Skills Day - 5 events'; PROGRAMS.skill.desc = 'Archery, trap shooting, vault, weightlifting and bowling.';
 PROGRAMS.grand.ev.splice(PROGRAMS.grand.ev.indexOf('trap'), 0, 'bowling'); PROGRAMS.grand.name = 'Grand Games - all 18 events';
