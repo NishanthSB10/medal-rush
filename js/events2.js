@@ -1033,7 +1033,7 @@ class ArcheryEv extends TurnEv {
     const c = this.card;
     if (c) {
       c.meterShow(false); c.speed('Wind ' + this.windTxt(s.wind));
-      c.status(s.fl && s.ph === 'done' ? `<b>${s.fl.sc}</b>` : '');
+      c.status(s.fl && s.ph === 'done' ? `<b>${s.fl.sc === 0 ? 'Miss' : '+' + s.fl.sc}</b> · ${s.fl.total != null ? s.fl.total : s.fl.sc} pts` : '');
     }
   }
   flyArrow(s, dt) {
@@ -1054,6 +1054,9 @@ class ArcheryEv extends TurnEv {
       Audio2.thud(); EB.snd('impact', sc === 0 ? 0.2 : 0.4);
       const g = sc === 10 ? 'perfect' : sc >= 8 ? 'great' : sc >= 6 ? 'good' : 'miss';
       EB.judge(p, g, sc === 10 ? 'Bullseye' : sc === 0 ? 'Miss' : String(sc));
+      // big, clear score call-out over the target close-up (+ running total)
+      f.total = p.att.reduce((x, y) => x + (y || 0), 0) + sc;
+      try { if (window.FX && FX.pop && (this.ctx.isLocalHuman ? this.ctx.isLocalHuman(p) : !p.cpu) || (window.FX && FX.pop && !G.skipBots)) FX.pop(sc === 0 ? 'Miss' : (sc === 10 ? '10 · Bullseye' : '+' + sc), { kind: sc >= 9 ? 'gold' : sc >= 6 ? 'white' : sc > 0 ? 'blue' : 'red', sub: p.name + ' · total ' + f.total, ms: 1500, size: sc === 10 ? 'big' : 'small', sound: false }); } catch (e) { }
       if (!miss) {
         EB.shards(hx - 0.05, hy, hz, 8, [0xd9c9a0, 0xb9a77a], { speed: 1.4, size: 0.02, dx: -1.2 });
         EB.ring(hx - 0.03, hy, hz, sc >= 9 ? 0xffd34d : 0xffffff, { vertical: true, ry: Math.PI / 2, r0: 0.05, r1: 0.5, life: 0.4 });

@@ -325,6 +325,7 @@ function hostContinue() {
   else Net.send({ t: 'menu' });
 }
 function backToMenu() {
+  if (typeof Pause !== 'undefined') Pause.close();
   G.stage = 'menu'; G.crit = null;
   endEvent(); clearInterval(G.tvCycle); G.sess = null; G.cer = null; World.conf.stop();
   G.athletes.forEach(a => a.dispose(World.scene)); G.athletes.clear();
@@ -654,11 +655,50 @@ function releaseAll() {
   document.querySelectorAll('#touch button.down').forEach(b => b.classList.remove('down'));
   padPrev.length = 0;
 }
+
+/* ---------------- pause menu (Esc / Start / ⏸) ---------------- */
+const Pause = (() => {
+  let el = null, btn = null;
+  const inGame = () => !!G.sess && G.stage !== 'menu' && (G.screen === 'hud' || G.screen === 'results');
+  function build() {
+    if (el) return;
+    el = document.createElement('div'); el.id = 'pause'; el.className = 'modal hidden';
+    el.innerHTML = `<div class="mcard pcard"><div class="ptitle">Paused</div><div class="psub" id="pSub"></div>
+      <button class="pbtn primary" id="pResume">Resume</button>
+      <button class="pbtn" id="pSkip">Skip bot turns</button>
+      <button class="pbtn danger" id="pQuit">Quit to menu</button></div>`;
+    document.body.appendChild(el);
+    el.addEventListener('pointerdown', e => { if (e.target === el) close(); });
+    $('pResume').onclick = close;
+    $('pSkip').onclick = () => { close(); skipBots(); };
+    $('pQuit').onclick = quit;
+    btn = document.createElement('button'); btn.id = 'pauseBtn'; btn.className = 'ibtn'; btn.setAttribute('aria-label', 'Pause');
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
+    btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); open(); });
+    $('hud').appendChild(btn);
+  }
+  function open() {
+    if (!inGame()) return; build();
+    if (!el.classList.contains('hidden')) return;
+    G.paused = !Net.online; held.clear && held.clear();
+    $('pSub').textContent = Net.online ? 'The race keeps going for everyone else' : '';
+    $('pSkip').style.display = G.ev && !$('skipBtn').classList.contains('hidden') ? '' : 'none';
+    $('pQuit').textContent = Net.online ? (Net.host ? 'End game & leave' : 'Leave room') : 'Quit to menu';
+    el.classList.remove('hidden');
+    try { Audio2.ui && Audio2.ui('open'); } catch (e) { }
+    setTimeout(() => $('pResume').focus(), 30);
+  }
+  function close() { if (!el) return; G.paused = false; el.classList.add('hidden'); }
+  function quit() { close(); if (Net.online) leaveOnline(); else backToMenu(); }
+  const isOpen = () => !!el && !el.classList.contains('hidden');
+  return { build, open, close, quit, isOpen, inGame, toggle() { isOpen() ? close() : open(); } };
+})();
 addEventListener('keydown', e => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   Audio2.init(); if (!e.repeat) setInput('kb');
   if (e.code === 'Escape' && !$('howto').classList.contains('hidden')) { $('howto').classList.add('hidden'); return; }
-  if (e.code === 'Escape' && G.ev && !$('skipBtn').classList.contains('hidden')) { skipBots(); return; }
+  if (e.code === 'Escape' && (Pause.isOpen() || Pause.inGame())) { Pause.toggle(); e.preventDefault(); return; }
+  if (Pause.isOpen()) return;
   if (e.code === 'Escape' && G.screen === 'menu' && $('menu').dataset.page && $('menu').dataset.page !== 'home') { const b = document.querySelector('#menu .mpage.on .back'); b && b.click(); return; }
   if (e.code === 'Enter' && G.screen === 'results' && Net.host) { hostContinue(); return; }
   if (e.repeat) { if (G.ev && /Key|Arrow|Space/.test(e.code)) e.preventDefault(); return; }
@@ -718,6 +758,10 @@ function pollPads() {
     const a = pressed(0), act = pressed(1) || pressed(2) || pressed(5) || pressed(7), st = pressed(9) || pressed(8), any = a || act || st || pressed(3);
     const ts = performance.now();
     if (any && !pr.any) { Audio2.init(); setInput('pad'); }
+    const startBtn = pressed(9);
+    if (startBtn && !pr.start && Pause.inGame()) { Pause.toggle(); pr.start = startBtn; pr.a = a; pr.act = act; pr.st = st; pr.any = any; continue; }
+    pr.start = startBtn;
+    if (Pause.isOpen()) { pr.a = a; pr.act = act; pr.st = st; pr.any = any; continue; }
     if ((a && !pr.a) || (st && !pr.st)) {
       if (Cine.skip() || Replay.skip()) { /* skipped */ }
       else if (G.ev && a && !pr.a) padInput(i, 'tap', true, ts);
@@ -803,11 +847,12 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   const t = World.time;
-  const sdt = dt * G.timeScale * (window.FX ? FX.tick(dt) : 1);
+  const sdt = G.paused ? 0 : dt * G.timeScale * (window.FX ? FX.tick(dt) : 1);
   lastFrame = now;
   pollPads();
   // event may need a few sub-steps when fast-forwarding
-  if (Replay.active) Replay.update(dt);
+  if (G.paused) { /* frozen */ }
+  else if (Replay.active) Replay.update(dt);
   else if (G.ev) { const n = G.timeScale > 1 ? 6 : 1; for (let i = 0; i < n; i++) G.ev && G.ev.update(sdt / n); }
   Cine.update(dt); Crew.update(dt, t);
   if (G.timeScale > 1 && G.ev && G.ev.active && !G.ev.active.cpu) G.timeScale = 1;
