@@ -35,8 +35,10 @@ if (!Array.isArray(G.locals) || !G.locals.length) G.locals = [{ name: 'Player 1'
 function saveSettings() { store.set('mr_settings', G.settings); }
 function applySettings(which) {
   const S = G.settings, all = !which;
-  if (all || which === 'quality') { if (window.World && World.setQuality) try { World.setQuality(S.quality); } catch (e) { } }
-  if (all || which === 'atmos') { if (window.World && World.setAtmos) try { World.setAtmos(S.atmos); } catch (e) { } }
+  // at boot GFX has already picked quality/atmosphere (it also honours ?lowgfx / ?gfx / ?atmos): don't fight it
+  const q = new URLSearchParams(location.search);
+  if ((all && S.quality !== 'auto' && !/lowgfx|gfx=/.test(location.search)) || which === 'quality') { if (typeof World !== 'undefined' && World.setQuality) try { World.setQuality(S.quality); } catch (e) { } }
+  if ((all && !q.get('atmos')) || which === 'atmos') { if (typeof World !== 'undefined' && World.setAtmos) try { if (World.atmos !== S.atmos) World.setAtmos(S.atmos, all); } catch (e) { } }
   if (all || which === 'sound') { Audio2.setMuted(!S.sound); Audio2.setVolume('sfx', S.sfxVol); Audio2.setVolume('music', S.musicVol); }
   const rm = S.reduced != null ? S.reduced : matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.body.classList.toggle('rm', !!rm);
@@ -152,7 +154,10 @@ function hostStartSession(program) {
   const cpuN = Net.online ? +$('cpuN2').value : G.cpuN;
   const specs = makeSpecs(humans, Math.max(0, Math.min(cpuN, 8 - humans.length)));
   Net.send({ t: 'sess', id: Math.random().toString(36).slice(2, 8), parts: specs, program });
-  setTimeout(() => Net.send({ t: 'ev', i: 0, seed: (Math.random() * 1e9) | 0 }), 150);
+  // local play: queue the first event right behind the session (a delayed timer can be starved while
+  // the player is already mashing keys on a busy main thread); online guests get a moment to build athletes
+  const ev0 = () => Net.send({ t: 'ev', i: 0, seed: (Math.random() * 1e9) | 0 });
+  if (Net.online) setTimeout(ev0, 150); else ev0();
 }
 /* every client tracks where the session is (sess id / event / stage); the host
    advertises its key in each heartbeat and re-sends what a guest missed */
@@ -283,10 +288,11 @@ function ceremony(top) {
     { d: 3.0, fov: [50, 40], p0: V3(P.x + 10, 12, P.z - 22), p1: V3(P.x + 2, 3.2, P.z - 9), l0: V3(P.x, 0.5, P.z), l1: V3(P.x, 1.4, P.z) }];
   [2, 1, 0].forEach(i => { const pid = top[i], a = G.athletes.get(pid), s = G.sess.parts.find(q => q.id === pid); if (!a || !s) return;
     shots.push({ d: 1.9, fov: 26, p0: V3(P.x + xs[i] + 0.6, hs[i] + 1.3, P.z - 3.4), p1: V3(P.x + xs[i] + 0.3, hs[i] + 1.4, P.z - 2.9), l0: V3(P.x + xs[i], hs[i] + 1.35, P.z), l1: V3(P.x + xs[i], hs[i] + 1.4, P.z),
-      on: () => { TV.lower(pFlag(s), s.name, names[i] + ' MEDAL · ' + pCode(s)); if (i === 0) { World.conf.burst(P.x, 6, P.z, 4); World.whiteFlash(0.3); } } }); });
+      on: () => { TV.lower(pFlag(s), s.name, names[i] + ' MEDAL · ' + pCode(s)); if (i === 0) { World.conf.burst(P.x, 6, P.z, 4); World.whiteFlash(0.3); fireworks(G.sess && G.sess.final ? 8 : 4); } } }); });
   G.cer.cine = true;
   Cine.play(shots, () => { G.cer && (G.cer.cine = false); TV.hideLower(); });
 }
+function fireworks(n) { if (typeof World !== 'undefined' && World.fireworks) try { World.fireworks(n); } catch (e) { } }
 function onFinal() {
   if (!G.sess || G.sess.final) return;
   G.stage = 'final';
@@ -298,7 +304,7 @@ function onFinal() {
   $('resNext').textContent = 'Back to menu ▶'; $('resNext').classList.toggle('hidden', !Net.host);
   G.sess.final = true;
   World.drawScreen('CHAMPIONS', st.slice(0, 8).map((s, i) => [(i + 1) + '. ' + s.name, G.sess.pts[s.id] + ' pts', i === 0 ? '#ffd34d' : '#fff']), 'Medal Rush Games');
-  clearInterval(G.tvCycle); show('results'); tvTally(true); ceremony(st.slice(0, 3).map(s => s.id)); World.mexicanWave(12);
+  clearInterval(G.tvCycle); show('results'); tvTally(true); ceremony(st.slice(0, 3).map(s => s.id)); World.mexicanWave(12); fireworks(6);
 }
 function hostContinue() {
   if (!Net.host || !G.sess) return;
@@ -433,7 +439,7 @@ const progName = k => PROGRAMS[k].name.split(/\s+-\s+/)[0];
 const progCount = k => PROGRAMS[k].ev.length;
 const EV_SUB = { sprint: 'Tap in rhythm', hurdles: 'Run · jump the hurdles', longjump: 'Run-up · take-off angle', javelin: 'Run-up · release angle', lifting: 'Mash · time · balance',
   triple: 'Hop · step · jump', highjump: 'Clear the rising bar', polevault: 'Plant the pole · fly', shot: 'Power · release angle', discus: 'Spin · release', hammer: 'Whirl · let go',
-  archery: 'Draw · aim into the wind', r200: 'Sprint the bend', r400: 'Pace your stamina', climb: 'Race up the wall', vault: 'Spring · twist · land', trap: 'Pull · track · shoot', bowling: 'Aim · power · spin' };
+  archery: 'Draw · aim · wind', r200: 'Sprint the bend', r400: 'Pace your stamina', climb: 'Race up the wall', vault: 'Spring · twist · land', trap: 'Pull · track · shoot', bowling: 'Aim · power · spin' };
 const shortDesc = (d, k) => EV_SUB[k] || shortDesc0(d);
 const shortDesc0 = d => { d = String(d || ''); const i = d.search(/[.!](\s|$)/); return i > 0 && i < 70 ? d.slice(0, i) : d.length > 64 ? d.slice(0, 62).replace(/\s+\S*$/, '') + '…' : d; };
 function pickName(pick, cust) {
@@ -484,7 +490,10 @@ function markPick() {
 function howTo(k) {
   const E = EVENTS[k]; if (!E) return;
   const p = { ks: 0, owner: Net.myId };
-  $('howBody').innerHTML = `<div class="hi">${E.icon}</div><h2>${esc(E.name)}</h2><p>${esc(E.desc)}</p><div class="keys">${inputLabel('tap', p)} <span>Tap</span> ${inputLabel('act', p)} <span>Action</span></div>`;
+  const steps = (EV_SUB[k] || '').split(/\s*·\s*/).filter(Boolean);
+  $('howBody').innerHTML = `<div class="hi">${E.icon}</div><h2>${esc(E.name)}</h2>` +
+    (steps.length > 1 ? `<div class="steps">${steps.map((t, i) => `<span><i>${i + 1}</i>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</span>`).join('')}</div>` : '') +
+    `<p>${esc(E.desc)}</p><div class="keys">${inputLabel('tap', p)} <span>Tap</span> ${inputLabel('act', p)} <span>Action</span></div>`;
   $('howto').classList.remove('hidden'); Audio2.ui();
 }
 $('howOk').onclick = () => { $('howto').classList.add('hidden'); Audio2.ui('back'); };
@@ -512,7 +521,7 @@ function renderMenu() {
   chipRow($('cpuChips'), 0, 7, G.cpuN, v => { G.cpuN = v; $('cpuN').value = v; $('cpuV').textContent = v; store.set('mr_cpu', v); updateSubs(); });
   $('botSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'skip') === !!G.skipBots));
   $('botBtn').textContent = 'Bot turns: ' + (G.skipBots ? 'skip' : 'watch');
-  updateSubs(); renderSettings();
+  updateSubs(); renderSettings(); renderAtmoQuick();
 }
 /* ---- menu pages: home -> detail screens ---- */
 function menuPage(id) {
@@ -532,11 +541,29 @@ $('setBtn').onclick = () => { Audio2.init(); Audio2.ui(); menuPage('pSettings');
 $('botSeg').querySelectorAll('button').forEach(b => b.onclick = () => { G.skipBots = b.dataset.v === 'skip'; store.set('mr_skipbots', G.skipBots); Audio2.ui('toggle'); renderMenu(); });
 
 /* ---- settings screen ---- */
-const ATMOS = [
-  { v: 'day', n: 'Day', bg: 'linear-gradient(160deg,#7cc3ff,#cfe9ff 60%,#58a84a 61%)' },
-  { v: 'golden', n: 'Golden', bg: 'linear-gradient(160deg,#ff9a52,#ffd59a 60%,#6f8a3a 61%)' },
-  { v: 'night', n: 'Night', bg: 'radial-gradient(circle at 80% 18%,#fff 0 3%,transparent 4%),linear-gradient(160deg,#050b24,#1b2a5a 60%,#1f4a2a 61%)' }
-];
+const ATMOS = {
+  day: { n: 'Day', ic: '☀️', bg: 'linear-gradient(160deg,#5aa8ff,#cfe9ff 58%,#58a84a 59%)' },
+  golden: { n: 'Golden', ic: '🌇', bg: 'radial-gradient(circle at 22% 62%,#fff3c4 0 6%,transparent 7%),linear-gradient(170deg,#3d4f93,#f39a6b 52%,#ffd59a 58%,#6f8a3a 59%)' },
+  night: { n: 'Night', ic: '🌙', bg: 'radial-gradient(circle at 18% 22%,#fff 0 1.5%,transparent 2.5%),radial-gradient(circle at 46% 12%,#fff 0 1%,transparent 2%),radial-gradient(circle at 82% 20%,#fff 0 4%,transparent 5%),radial-gradient(ellipse at 50% 70%,rgba(160,200,255,.45),transparent 45%),linear-gradient(170deg,#030716,#13224d 58%,#2a6b34 59%)' },
+  snow: { n: 'Snow', ic: '❄️', bg: 'radial-gradient(circle at 20% 30%,#fff 0 2%,transparent 3%),radial-gradient(circle at 60% 18%,#fff 0 2%,transparent 3%),radial-gradient(circle at 80% 40%,#fff 0 2%,transparent 3%),linear-gradient(170deg,#9fb4cc,#dfe9f3 58%,#f4f8fc 59%)' }
+};
+/* atmospheres the world actually supports (World.atmospheres), in a stable order */
+function atmosList() {
+  const w = (typeof World !== 'undefined' && Array.isArray(World.atmospheres) && World.atmospheres.length) ? World.atmospheres : ['day', 'golden', 'night'];
+  return w.map(v => Object.assign({ v }, ATMOS[v] || { n: v.charAt(0).toUpperCase() + v.slice(1), ic: '✨', bg: 'linear-gradient(160deg,#334,#667)' }));
+}
+function setAtmos(v) {
+  if (G.settings.atmos === v) return;
+  G.settings.atmos = v; saveSettings(); applySettings('atmos'); Audio2.init(); Audio2.ui('toggle'); renderSettings(); renderAtmoQuick();
+}
+/* the mode switcher on the home screen: one row of small pills */
+function renderAtmoQuick() {
+  const el = $('atmoQuick'); if (!el) return;
+  const cur = G.settings.atmos, list = atmosList();
+  const html = list.map(a => `<button data-v="${a.v}" class="${a.v === cur ? 'on' : ''}" aria-label="${a.n}"><span class="ai">${a.ic}</span><span class="an">${a.n}</span></button>`).join('');
+  if (el._h !== html) { el._h = html; el.innerHTML = html; el.querySelectorAll('button').forEach(b => b.onclick = () => setAtmos(b.dataset.v)); }
+}
+document.addEventListener('mr-atmos', e => { const v = e.detail; if (v && G.settings.atmos !== v && ATMOS[v] !== undefined) { G.settings.atmos = v; saveSettings(); renderSettings(); renderAtmoQuick(); } });
 function renderSettings() {
   const S = G.settings, body = $('setBody'); if (!body) return;
   const seg = (key, opts) => `<div class="seg" data-set="${key}">${opts.map(([v, n]) => `<button data-v="${v}" class="${String(S[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
@@ -545,7 +572,7 @@ function renderSettings() {
   const rm = S.reduced != null ? S.reduced : matchMedia('(prefers-reduced-motion: reduce)').matches;
   body.innerHTML = `
     <div class="lbl">Atmosphere</div>
-    <div class="atm">${ATMOS.map(a => `<button data-v="${a.v}" class="${S.atmos === a.v ? 'on' : ''}"><span class="pv" style="background:${a.bg}"></span><b>${a.n}</b></button>`).join('')}</div>
+    <div class="atm" style="--n:${atmosList().length}">${atmosList().map(a => `<button data-v="${a.v}" class="${S.atmos === a.v ? 'on' : ''}"><span class="pv" style="background:${a.bg}"></span><b>${a.n}</b></button>`).join('')}</div>
     <div class="lbl">Graphics</div>${seg('quality', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}
     <div class="srow"><span>Sound</span>${tog('sound', S.sound)}</div>
     <div class="srow${S.sound ? '' : ' dim'}"><span>Effects</span>${lvl('sfxVol')}</div>
@@ -554,7 +581,7 @@ function renderSettings() {
     <div class="srow"><span>Reduced motion</span>${tog('reduced', rm)}</div>
     <div class="srow"><span>FPS counter</span>${tog('fps', S.fps)}</div>`;
   body.querySelectorAll('.seg[data-set] button').forEach(b => b.onclick = () => { const k = b.parentNode.dataset.set; S[k] = b.dataset.v; saveSettings(); applySettings(k); Audio2.ui('toggle'); renderSettings(); });
-  body.querySelectorAll('.atm button').forEach(b => b.onclick = () => { S.atmos = b.dataset.v; saveSettings(); applySettings('atmos'); Audio2.ui(); renderSettings(); });
+  body.querySelectorAll('.atm button').forEach(b => b.onclick = () => setAtmos(b.dataset.v));
   body.querySelectorAll('.tog').forEach(b => b.onclick = () => {
     const k = b.dataset.tog; Audio2.init();
     if (k === 'reduced') S.reduced = !rm; else S[k] = !S[k];
@@ -780,7 +807,7 @@ function frame(now) {
     const ang = Math.sin(G.cer.t * 0.25) * 0.5;
     World.camTo(V3(P.x - 1.6 + Math.sin(ang) * 10, 2.0, P.z - Math.cos(ang) * 10), V3(P.x - 1.6, 1.25, P.z), 1.2, 40);
     if (G.screen === 'results' && $('resNext').classList.contains('hidden') === false && !G.cer.cine && G.cer.t > 1) $('resNext').classList.add('pulse');
-    if (G.cer.t > 6 && Math.random() < dt * 0.15) World.conf.burst(P.x, 7, P.z, 4);
+    if (G.cer.t > 6 && Math.random() < dt * 0.15) { World.conf.burst(P.x, 7, P.z, 4); if (G.sess && G.sess.final && Math.random() < 0.5) fireworks(2); }
     if (G.screen !== 'results') G.cer = null;
   }
   // replicate my athletes' state ~10x per second when online

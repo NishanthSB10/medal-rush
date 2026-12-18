@@ -165,7 +165,7 @@ const EB = (() => {
   requestAnimationFrame(loop);
 
   const API = {
-    isLocal,
+    isLocal, worldTrail: true,
     /* judgement popup for a player (FX, or a TV pop for local humans). Keep words short. */
     judge(p, kind, text) {
       if (window.FX && FX.judge) { try { return FX.judge(p, kind, text); } catch (e) { } }
@@ -184,11 +184,25 @@ const EB = (() => {
     haptic(ms) { if (window.FX && FX.haptic) try { FX.haptic(ms); } catch (e) { } },
     shake(a, secs) { if (window.FX && FX.reduced) return; if (window.World && World.shake) try { World.shake(a, secs); } catch (e) { } },
     excite(v) { World.excite && World.excite(v); },
+    /* end-of-attempt body language: the athlete's own celebrate / dejected motion when available */
+    mood(ath, dt, ok, kind) { if (ok) { if (ath.celebrate) ath.celebrate(dt, kind); else ath.blendTo(POSES.cheer, dt, 3); } else if (ath.dejected) ath.dejected(dt, kind); else ath.blendTo(POSES.sad, dt, 3); },
+    /* a big moment: fireworks over the stadium (skipped in reduced motion / fast-forward) */
+    fireworks(n, x, z) { if ((window.FX && FX.reduced) || (window.G && G.timeScale > 1)) return; if (World.fireworks) try { World.fireworks(n, x, z); } catch (e) { } },
+    /* free event meshes (GPU memory too) */
+    free(list) { (list || []).forEach(o => { if (!o) return; if (World.release) { try { World.release(o); } catch (e) { } } else if (o.parent) o.parent.remove(o); }); },
     dust(x, y, z, n, color, o) { if (World.quality === 'low') n = Math.ceil((n || 10) / 2); dustBurst(x, y, z, n || 10, color, o); },
     shards(x, y, z, n, color, o) { shardBurst(x, y, z, n || 12, color, o); },
     ring(x, y, z, color, o) { ringFx(x, y, z, color, o); },
     /* motion trail behind an object: { stop(), start(), reset(), dispose() } */
     trail(obj, color, opts) {
+      // the stadium's pooled shader trails when available (restartable wrapper), else our own ribbon
+      // NOTE: World.trail (world.js) currently throws while its history is short (q0 index not clamped), so it is opt-in
+      if (window.World && World.trail && API.worldTrail) {
+        const W = { r: { on: false, col: new THREE.Color(color == null ? 0xffffff : color) }, h: null,
+          start() { if (W.h) W.h.stop(); try { W.h = World.trail(obj, W.r.col.getHex(), (opts && opts.width) || 0.06); } catch (e) { W.h = null; } W.r.on = true; },
+          stop() { if (W.h) { W.h.stop(); W.h = null; } W.r.on = false; }, reset() { }, dispose() { W.stop(); } };
+        return W;
+      }
       const r = new Ribbon(obj, color, opts); trails.add(r);
       return { r, stop() { r.on = false; }, start() { r.reset(); r.on = true; }, reset() { r.reset(); }, dispose() { trails.delete(r); r.dispose(); } };
     },
@@ -418,7 +432,7 @@ class TripleJumpEv extends RunupEv {
     if (f.seg == null) { f.seg = 0; f.q = [1, null, null]; f.sx = f.x0; f.st = 0; f.L = this.segLen(f, 0); if (this.pendQ && this.pendQ.pid === s.p.id) { f.q[this.pendQ.i] = this.pendQ.q; this.pendQ = null; } }
     if (f.landed) {
       f.lt += dt; ath.g.position.y = 0;
-      ath.blendTo(f.lt > 0.9 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ljLand, dt, 3);
+      if (f.lt > 0.9) EB.mood(ath, dt, !f.foul); else ath.blendTo(POSES.ljLand, dt, 3);
       EB.cam(f.xe - 1, 2.6, this.z - 6, f.xe - 0.5, 0.4, this.z, 2, 45);
       return;
     }
@@ -440,6 +454,8 @@ class TripleJumpEv extends RunupEv {
       if (u >= 1 && f.q[i + 1] != null) { f.seg++; f.sx = x; f.st = 0; f.L = this.segLen(f, f.seg); f.aim = null; f.thud = false; }
     } else if (u >= 1) {
       f.landed = true; f.lt = 0; f.xe = x;
+      // landing short of the sand is a foul (and never a negative mark)
+      if (!f.foul && x < SITES.lj.pitA - 0.3) { f.foul = true; f.meas = null; }
       if (!f.foul) f.meas = +(x - this.line).toFixed(2);
       if (x > SITES.lj.pitA - 0.3) {
         World.puff.burst(x, 0, this.z); Audio2.sand();
@@ -454,7 +470,7 @@ class TripleJumpEv extends RunupEv {
     const R = this.rec, a = s.p.ath;
     Replay.play(R, R.marks.rel - 0.6, R.marks.land + 0.25, 0.55, u => ({ p: V3(a.g.position.x - 3 + u * 2, 1.2, this.z - 7.5), l: V3(a.g.position.x + 1, a.g.position.y + 0.8, this.z), fov: 42 }), null);
   }
-  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); }
+  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); EB.free(this.objs); }
 }
 
 /* ============================================================
@@ -486,7 +502,7 @@ class ThrowEv extends RunupEv {
     this.trailFx.stop();
     this.spinK = cfg.kind === 'shot' ? 1.5 : cfg.kind === 'discus' ? 1.2 : 1.0;
   }
-  dispose() { super.dispose(); World.thrCage.visible = true; this.trailFx.dispose(); if (this.mtr) this.mtr.destroy(); }
+  dispose() { super.dispose(); World.thrCage.visible = true; this.trailFx.dispose(); if (this.mtr) this.mtr.destroy(); EB.free(this.objs); }
   distance(Q, ang) { const v = this.v0 + (this.v1s - this.v0) * clamp(Q, 0, 1), a = clamp(ang * 45 / this.optAng, 0, 89) * DEG; return Math.max(1, this.kd * v * v * Math.sin(2 * a) / 9.81 + this.base); }
   quickAtt(p) {
     const r = this.rnd, sk = EB.botForm(this, p);
@@ -615,7 +631,7 @@ class ThrowEv extends RunupEv {
     if (!f.init) { this.carry(s); f.init = true; f.p0 = I.position.clone(); ath.g.rotation.y = Math.PI / 2; f.t = 0; if (!this.trailFx.r.on) this.trailFx.start(); }
     f.t += dt;
     const relPose = this.kind === 'shot' ? POSES.shotPut : this.kind === 'discus' ? POSES.discThrow : POSES.hamThrow;
-    ath.blendTo(f.t < 0.45 ? relPose : (f.landed && f.lt > 0.6 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ready), dt, f.t < 0.45 ? 12 : 4);
+    if (f.landed && f.lt > 0.6 && f.t >= 0.45) EB.mood(ath, dt, !f.foul); else ath.blendTo(f.t < 0.45 ? relPose : POSES.ready, dt, f.t < 0.45 ? 12 : 4);
     const dd = f.foul ? Math.min(f.d, 25) : f.d, TT = 0.8 + dd / 30, u = clamp(f.t / TT, 0, 1);
     const H = clamp(dd * Math.tan(clamp(f.ang, 5, 70) * DEG) / 4, 0.4, 28);
     const lx = T.x + 1.4 + dd, lz = T.z + (f.foul ? f.side * dd * 0.55 : 0);
@@ -825,7 +841,7 @@ class BarEv extends TurnEv {
         if (f.ok && u > 0.36 && !f.over) { f.over = true; this.overFx(s); }
       } else {
         if (!f.end) this.endJump(s);
-        ath.blendTo(f.t > 2.2 ? (f.ok ? POSES.cheer : POSES.sad) : POSES.lieBack, dt, 3);
+        if (f.t > 2.2) EB.mood(ath, dt, f.ok); else ath.blendTo(POSES.lieBack, dt, 3);
         if (f.t > 2.2) { ath.pose.pitch = 0; ath.apply(); ath.g.position.set(this.barX + 2.0, 0.65, this.z); ath.g.rotation.y = -Math.PI / 2; }
         else this.placeByHip(ath, this.barX + 1.7, 0.85, -1.62, false);
       }
@@ -849,7 +865,7 @@ class BarEv extends TurnEv {
         if (f.ok && k > 0.18 && !f.over) { f.over = true; this.overFx(s); }
       } else {
         if (!f.end) this.endJump(s);
-        ath.blendTo(f.t > 3.0 ? (f.ok ? POSES.cheer : POSES.sad) : POSES.lieBack, dt, 3);
+        if (f.t > 3.0) EB.mood(ath, dt, f.ok); else ath.blendTo(POSES.lieBack, dt, 3);
         if (f.t > 3.0) { ath.pose.pitch = 0; ath.apply(); ath.g.position.set(this.box + 3.2, 0.8, this.z); ath.g.rotation.y = -Math.PI / 2; }
         else this.placeByHip(ath, this.box + 2.6, 1.0, -4.5, true);
       }
@@ -882,6 +898,7 @@ class BarEv extends TurnEv {
     if (f.ok) {
       EB.big('Clear', 'gold', s.kg.toFixed(2) + ' m', 1500); World.excite(0.85); Audio2.cheer(1.2);
       const lead = !this.parts.some(q => q !== p && (q.best || 0) >= s.kg);
+      if (lead && this.hIdx >= 5) EB.fireworks(3, this.barX, this.z);
       if (lead || this.ctx.isLocalHuman(p)) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayJump(s); }, 1300);
     } else { EB.big(f.balk ? 'No jump' : 'Miss', 'red', f.balk ? '' : 'reached ' + f.H.toFixed(2) + ' m', 1400); EB.snd('aww'); World.excite(0.35); }
     if (this.ctx.isOwner(p)) setTimeout(() => { if (!this.dead) this.ctx.send({ t: 'att', pid: p.id, n: this.turnN, kg: s.kg, val: f.ok ? s.kg : null, ok: f.ok }); }, 1500);
@@ -894,7 +911,7 @@ class BarEv extends TurnEv {
   }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || !(s.ph === 'run' || s.ph === 'ready')) return {}; return { [s.p.id]: [+s.x.toFixed(2), +s.v.toFixed(2), s.ph === 'run' ? 1 : 0, +(s.needle || 0).toFixed(2)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || !(s.ph === 'run' || s.ph === 'ready')) return; s.netX = a[0]; s.netV = a[1]; s.netT = performance.now() / 1000; if (a[2]) s.ph = 'run'; s.needle = a[3]; }
-  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); }
+  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); EB.free(this.objs); }
 }
 class HighJumpEv extends BarEv {
   constructor(parts, seed, ctx) { const H = SITES2.hj; super(parts, seed, ctx, { key: 'highjump', name: 'HIGH JUMP', pv: false, barX: H.bar, z: H.z, start: H.start, mark: H.bar - 1.0, vmax: 8.2, ladder: HJ_LADDER }); }
@@ -908,7 +925,7 @@ class PoleVaultEv extends BarEv {
    sight sways; the wind pushes the arrow sideways.
    ============================================================ */
 const AR_PH = ['ready', 'draw', 'aim', 'fly', 'done'];
-const AR = { DRIFT: 0.085, BREATH: 1.7, CALM: 0.35 };   // wind drift per m/s (target radii), breath-hold length (s) and sway left while holding
+const AR = { DRIFT: 0.085, BREATH: 1.7, CALM: 0.35, AIMOFF: 0.75 };   // AIMOFF: the archer aims off into the wind this much, so the gold is always reachable   // wind drift per m/s (target radii), breath-hold length (s) and sway left while holding
 class ArcheryEv extends TurnEv {
   constructor(parts, seed, ctx) {
     super(parts, seed, ctx);
@@ -981,7 +998,8 @@ class ArcheryEv extends TurnEv {
     if (s.br > 0) { s.br -= dt; s.calm += (AR.CALM - s.calm) * (1 - Math.exp(-dt * 6)); }
     else s.calm += ((s.brUsed ? 1.15 : 1) - s.calm) * (1 - Math.exp(-dt * 2.5));
     const t = s.at, A = (0.32 + 0.05 * Math.sin(t * 0.7) + Math.max(0, t - 4) * 0.14) * s.calm;
-    s.ax = A * (Math.sin(1.05 * t + s.ph1) * 0.8 + Math.sin(2.7 * t + s.ph2) * 0.25);
+    // the sway is centred a little upwind: the drift ghost ring (where the arrow lands) is what you time, not the crosshair
+    s.ax = -s.wind * AR.DRIFT * AR.AIMOFF + A * (Math.sin(1.05 * t + s.ph1) * 0.8 + Math.sin(2.7 * t + s.ph2) * 0.25);
     s.ay = A * 0.75 * (Math.sin(1.37 * t + s.ph3) * 0.85 + Math.sin(3.1 * t + s.ph1) * 0.2);
   }
   update(dt) {
@@ -1041,7 +1059,7 @@ class ArcheryEv extends TurnEv {
         EB.ring(hx - 0.03, hy, hz, sc >= 9 ? 0xffd34d : 0xffffff, { vertical: true, ry: Math.PI / 2, r0: 0.05, r1: 0.5, life: 0.4 });
         EB.shake(sc === 10 ? 0.1 : 0.04, 0.15);
       }
-      if (sc === 10) { EB.hitstop(90); EB.flash('rgba(255,220,120,0.25)', 160); }
+      if (sc === 10) { EB.hitstop(90); EB.flash('rgba(255,220,120,0.25)', 160); EB.fireworks(2, A.tx, A.z); }
       if (sc >= 9) { World.excite(0.8); Audio2.cheer(sc === 10 ? 1.3 : 0.8); } else if (sc <= 4) { EB.snd('aww'); World.excite(0.3); }
       const keep = this.arrow.clone(); World.scene.add(keep); this.objs.push(keep); this.arrows.push(keep); if (this.arrows.length > 6) World.scene.remove(this.arrows.shift());
       f.keep = keep; this.arrow.visible = false;
@@ -1080,7 +1098,7 @@ class ArcheryEv extends TurnEv {
   replay() { return false; }
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || s.ph === 'fly' || s.ph === 'done') return {}; return { [s.p.id]: [AR_PH.indexOf(s.ph), +s.ax.toFixed(3), +s.ay.toFixed(3)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || s.ph === 'fly' || s.ph === 'done') return; s.ph = AR_PH[a[0]] || s.ph; s.ax = a[1]; s.ay = a[2]; }
-  dispose() { super.dispose(); if (this.bow.parent) this.bow.parent.remove(this.bow); this.cv.remove(); World.windFlags.forEach(f => f.userData.w = 0); this.trailFx.dispose(); }
+  dispose() { super.dispose(); this.cv.remove(); World.windFlags.forEach(f => f.userData.w = 0); this.trailFx.dispose(); EB.free(this.objs.concat([this.bow])); }
 }
 
 /* ---------- registry + programmes ---------- */

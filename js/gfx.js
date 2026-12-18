@@ -14,9 +14,9 @@ const GFX = (() => {
   const ua = navigator.userAgent || '';
   const isPhone = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(ua) || (navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 820);
   const PRESETS = {
-    low: { dpr: 1, shadow: 1024, soft: false, bloom: false, crowd: 0.36, aniso: 2, flags: 0.4, flashes: 0.45, clouds: 2, shadowHz: 30 },
-    medium: { dpr: isPhone ? 1.3 : 1.5, shadow: 2048, soft: false, bloom: false, crowd: 0.62, aniso: 4, flags: 0.7, flashes: 0.7, clouds: 3, shadowHz: 60 },
-    high: { dpr: 2, shadow: 2048, soft: true, bloom: true, crowd: 1, aniso: 16, flags: 1, flashes: 1, clouds: 4, shadowHz: 60 }
+    low: { dpr: 1, shadow: 1024, soft: false, bloom: false, crowd: 0.36, aniso: 2, flags: 0.4, flashes: 0.45, clouds: 2, shadowHz: 30, beams: false },
+    medium: { dpr: isPhone ? 1.3 : 1.5, shadow: 2048, soft: false, bloom: false, crowd: 0.62, aniso: 4, flags: 0.7, flashes: 0.7, clouds: 3, shadowHz: 60, beams: true },
+    high: { dpr: 2, shadow: 2048, soft: true, bloom: true, crowd: 1, aniso: 16, flags: 1, flashes: 1, clouds: 4, shadowHz: 60, beams: true }
   };
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } } };
   const qs = new URLSearchParams(location.search);
@@ -58,7 +58,7 @@ const GFX = (() => {
     try {
       const sz = R.getDrawingBufferSize(new THREE.Vector2());
       const RT = THREE.WebGLMultisampleRenderTarget || THREE.WebGLRenderTarget;
-      const rt = new RT(sz.x, sz.y, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
+      const rt = new RT(sz.x, sz.y, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, stencilBuffer: true });   // depth+stencil => 24-bit depth (plain depth is 16-bit in r128 RTs: z-fighting far away)
       const composer = new THREE.EffectComposer(R, rt);
       const renderPass = new THREE.RenderPass(I.scene, I.camera); composer.addPass(renderPass);
       const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(sz.x / 2, sz.y / 2), 0.35, 0.55, 1.6); composer.addPass(bloom);
@@ -88,7 +88,7 @@ const GFX = (() => {
     shadowEvery = P.shadowHz >= 60 ? 1 : 2; R.shadowMap.autoUpdate = shadowEvery === 1; R.shadowMap.needsUpdate = true;
     I.crowdMesh.count = Math.floor(I.crowdMax * P.crowd); window.World_crowdCount = I.crowdMesh.count;
     I.flagMesh.count = Math.floor(240 * P.flags);
-    I.flashPts.geometry.setDrawRange(0, Math.floor(1000 * P.flashes));
+    I.flashPts.geometry.setDrawRange(0, Math.floor(1000 * P.flashes)); I.phonePts.geometry.setDrawRange(0, Math.floor(900 * P.flashes)); I.setBeams(P.beams);
     I.setAniso(Math.min(P.aniso, R.capabilities.getMaxAnisotropy()));
     if (I.skyMat.defines.CLOUD_OCT !== P.clouds) { I.skyMat.defines.CLOUD_OCT = P.clouds; I.skyMat.needsUpdate = true; }
     const wantPost = P.bloom && R.capabilities.isWebGL2;
@@ -114,17 +114,17 @@ const GFX = (() => {
     },
     golden: {
       skyTop: C(0x34508f, 1.1), skyMid: C(0xe39a73, 1.25), skyHor: C(0xffc98a, 1.4), sunDir: D(-0.8, 0.13, -0.58), keyDir: D(-0.8, 0.26, -0.55),
-      sunCol: C(0xffb877), sunInt: 3.0, fillDir: D(0.6, 0.3, 0.6), fillCol: C(0x8c8cff), fillInt: 0.4,
-      hemiSky: C(0xffc49a), hemiGnd: C(0x4b3d2a), hemiInt: 0.5, fog: C(0xe9ad7d, 1.1), fogNear: 200, fogFar: 1100,
+      sunCol: C(0xffc285), sunInt: 2.9, fillDir: D(0.6, 0.3, 0.6), fillCol: C(0x8c8cff), fillInt: 0.4,
+      hemiSky: C(0xb4a8d0), hemiGnd: C(0x4b3d2a), hemiInt: 0.5, fog: C(0xe9ad7d, 1.1), fogNear: 200, fogFar: 1100,
       cloud: 0.6, cloudCol: C(0xffb894, 1.3), stars: 0, sunDisc: 1, exposure: 1.0, night: 0.45, bloom: 0.45, bloomThr: 1.6,
       grass: C(0x5a9040), apron: C(0x41703a), skyline: C(0x6a5a86, 1.0)
     },
     night: {
       skyTop: C(0x02040d, 1), skyMid: C(0x08132c, 1), skyHor: C(0x23304e, 1.1), sunDir: D(0.5, 0.45, 0.74), keyDir: D(0.32, 0.86, 0.4),
-      sunCol: C(0xeef3ff), sunInt: 2.5, fillDir: D(-0.4, 0.8, -0.45), fillCol: C(0xdde7ff), fillInt: 1.1,
-      hemiSky: C(0x40507f), hemiGnd: C(0x1c2818), hemiInt: 0.5, fog: C(0x0c1226), fogNear: 260, fogFar: 1100,
-      cloud: 0.18, cloudCol: C(0x2a3350), stars: 1, sunDisc: 0, exposure: 1.05, night: 1, bloom: 0.85, bloomThr: 1.1,
-      grass: C(0x4f9a3c), apron: C(0x3a7334), skyline: C(0x101626)
+      sunCol: C(0xeef3ff), sunInt: 2.3, fillDir: D(-0.4, 0.8, -0.45), fillCol: C(0xdde7ff), fillInt: 0.7,
+      hemiSky: C(0x3a4a7a), hemiGnd: C(0x16200f), hemiInt: 0.36, fog: C(0x0c1226), fogNear: 260, fogFar: 1100,
+      cloud: 0.18, cloudCol: C(0x2a3350), stars: 1, sunDisc: 0, exposure: 1.0, night: 1, bloom: 0.8, bloomThr: 1.15,
+      grass: C(0x3a8a30), apron: C(0x2e6a2b), skyline: C(0x101626)
     }
   };
   const keys = Object.keys(ATM.day);

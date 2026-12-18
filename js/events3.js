@@ -38,13 +38,19 @@ const SITES3 = {
   add(new THREE.BoxGeometry(8, 0.2, 2.6), mat(0x2e6fd1), V.board + 6.4, 0.1, V.z);
   // climbing wall: 8 lanes, 15 m, small holds, two big dyno holds per lane, buzzer pads
   const C = SITES3.climb, W = C.dx * 8 + 1;
-  const tex = World.ctex(256, 512, (g, w, h) => { g.fillStyle = '#c8322b'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(0,0,0,0.25)'; for (let y = 0; y < h; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } for (let x = 0; x < w; x += 32) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } }, 4, 2);
+  // muted slate panels (a calm backdrop in wide shots) with faint bolt holes; the holds carry the colour
+  const tex = World.ctex(256, 512, (g, w, h) => {
+    g.fillStyle = '#5c6676'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 64) for (let x = 0; x < w; x += 64) { g.fillStyle = ((x + y) / 64) % 2 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.05)'; g.fillRect(x, y, 64, 64); }
+    g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2; for (let y = 0; y <= h; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } for (let x = 0; x <= w; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    g.fillStyle = 'rgba(0,0,0,0.35)'; for (let y = 8; y < h; y += 16) for (let x = 8; x < w; x += 16) { g.beginPath(); g.arc(x, y, 1.2, 0, 7); g.fill(); }
+  }, 4, 2);
   const wx = C.x0 + C.dx * 3.5;
-  add(new THREE.BoxGeometry(W, C.H + 0.6, 0.3), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 }), wx, (C.H + 0.6) / 2, C.z - 0.15);
+  add(new THREE.BoxGeometry(W, C.H + 0.6, 0.3), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88 }), wx, (C.H + 0.6) / 2, C.z - 0.15);
   add(new THREE.BoxGeometry(W + 2, 0.3, 4), mat(0x2b2f36), wx, 0.15, C.z + 2);
-  const holdG = new THREE.DodecahedronGeometry(0.09, 0), holds = new THREE.InstancedMesh(holdG, mat(0x222222), 8 * 30), dummy = new THREE.Object3D();
+  const holdG = new THREE.DodecahedronGeometry(0.09, 0), holds = new THREE.InstancedMesh(holdG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }), 8 * 30), dummy = new THREE.Object3D(), hc = new THREE.Color();
   let k = 0;
-  for (let l = 0; l < 8; l++) for (let i = 0; i < 30; i++) { dummy.position.set(C.x0 + l * C.dx + (i % 2 ? 0.35 : -0.35) + Math.sin(i * 7.3) * 0.15, 0.4 + i * 0.5, C.z + 0.04); dummy.rotation.set(i, i * 2, 0); dummy.updateMatrix(); holds.setMatrixAt(k++, dummy.matrix); }
+  for (let l = 0; l < 8; l++) for (let i = 0; i < 30; i++) { dummy.position.set(C.x0 + l * C.dx + (i % 2 ? 0.35 : -0.35) + Math.sin(i * 7.3) * 0.15, 0.4 + i * 0.5, C.z + 0.04); dummy.rotation.set(i, i * 2, 0); dummy.updateMatrix(); holds.setColorAt(k, hc.setHex(i % 5 === 4 ? 0xf2f2ee : 0xe4572e)); holds.setMatrixAt(k++, dummy.matrix); }
   holds.castShadow = true; S.add(holds);
   const dyn = mat(0xffd23f); World.climbPads = [];
   for (let l = 0; l < 8; l++) {
@@ -151,7 +157,7 @@ class TrapEv extends TurnEv {
     if (s.i >= TRAP_N) {
       s.ph = 'done'; const p = s.p; p.lastOk = s.hits >= 3; this.trailFx.stop();
       EB.big(s.hits + ' / ' + TRAP_N, s.hits >= 4 ? 'gold' : s.hits >= 2 ? 'green' : 'red', s.hits === TRAP_N ? 'Perfect round' : '', 1500);
-      if (s.hits === TRAP_N) { Audio2.cheer(1.2); World.excite(0.9); } else if (s.hits <= 1) EB.snd('aww');
+      if (s.hits === TRAP_N) { Audio2.cheer(1.2); World.excite(0.9); EB.fireworks(3, this.S.hx, this.S.z); } else if (s.hits <= 1) EB.snd('aww');
       if (this.ctx.isOwner(p)) setTimeout(() => { if (!this.dead) this.ctx.send({ t: 'att', pid: p.id, n: this.turnN, val: s.hits, ok: true }); }, 1400);
     }
   }
@@ -191,7 +197,7 @@ class TrapEv extends TurnEv {
       ath.blendTo(POSES.gunAim, dt, 10);
       ath.g.rotation.y = Math.atan2(look.x - S.x, look.z - S.z);
     } else if (s.ph !== 'done') { EB.cam(eye.x, eye.y, eye.z, S.hx + 18, 6 + 2 * s.kick, S.z, 3, 40); ath.blendTo(POSES.gunAim, dt, 5); ath.g.rotation.y = Math.PI / 2; }
-    else { EB.cam(S.x + 3, 1.8, S.z - 3, S.x, 1.3, S.z, 2, 42); ath.blendTo(s.hits >= 3 ? POSES.cheer : POSES.sad, dt, 3); }
+    else { EB.cam(S.x + 3, 1.8, S.z - 3, S.x, 1.3, S.z, 2, 42); EB.mood(ath, dt, s.hits >= 3); }
     const showX = s.ph === 'fly' && this.clay.visible;
     this.xh.classList.toggle('hidden', !showX);
     // the sight lights up while the clay is inside the hit cone
@@ -205,7 +211,7 @@ class TrapEv extends TurnEv {
   packState() { return {}; }
   applyState() { }
   replay() { return false; }
-  dispose() { super.dispose(); if (this.gun.parent) this.gun.parent.remove(this.gun); this.xh.remove(); this.trailFx.dispose(); }
+  dispose() { super.dispose(); this.xh.remove(); this.trailFx.dispose(); EB.free(this.objs.concat([this.gun])); }
 }
 /* a clay that fell without being hit is ended by its owner */
 TrapEv.prototype.msg2 = (function (orig) { return function (m) { if (m.t === 'ex' && m.k === 'lost') { const s = this.st; if (s && s.p.id === m.pid && s.ph === 'fly' && s.i === m.i) { if (!s.shots) EB.judge(s.p, 'miss'); s.streak = 0; EB.combo(s.p, 0); this.endClay(s); } return; } orig.call(this, m); }; })(TrapEv.prototype.msg2);
@@ -292,7 +298,7 @@ class VaultEv extends TurnEv {
       EB.judge(p, g, m.fall ? 'Fall' : g === 'perfect' ? 'Stuck' : null);
       EB.dust(lx, 0.2, this.z, m.fall ? 10 : 7, 0xf4f4f4, { speed: 1.3, size: 0.35, up: 0.5 });
       EB.shake(m.fall ? 0.3 : 0.14, 0.22); EB.snd('impact', m.fall ? 0.8 : 0.5);
-      if (g === 'perfect') { EB.hitstop(90); EB.flash('rgba(255,220,120,0.2)', 150); }
+      if (g === 'perfect') { EB.hitstop(90); EB.flash('rgba(255,220,120,0.2)', 150); if (m.n >= 2) EB.fireworks(3, this.B + 4, this.z); }
     }
     EB.big(m.balk ? 'Balk' : m.fall ? 'Fall' : m.total.toFixed(3), m.balk || m.fall ? 'red' : 'gold', m.balk ? '' : `D ${m.D.toFixed(1)} + E ${m.E.toFixed(3)}`, 1800);
     if (!m.balk) setTimeout(() => { if (!this.dead && this.st === s) TV.lower(pFlag(p), p.name, `D ${m.D.toFixed(1)} · E ${m.E.toFixed(3)} · ${m.n} salto${m.n === 1 ? '' : 's'}`, 2200); }, 600);
@@ -371,7 +377,7 @@ class VaultEv extends TurnEv {
       else if (s.ph === 'land' && s.sc) c.status(`<b>${s.sc.total.toFixed(3)}</b> &nbsp;D ${s.sc.D.toFixed(1)} + E ${s.sc.E.toFixed(3)}`);
     }
   }
-  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); }
+  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); EB.free(this.objs); }
   airLeft(s) { if (s.ph === 'pre') return 0.6; const a = -4.9, b = s.vy, c = 0.6; const T = (-b - Math.sqrt(b * b - 4 * a * c)) / (2 * a); return Math.max(0, T - s.at); }
   replayVault(s) {
     const R = this.rec; if (R.marks.rel == null) return;
@@ -477,7 +483,7 @@ class ClimbEv {
           const h = CL_DYNO[r.dy]; if (h != null && r.y > h + 0.15) this.slip(p);
           if (r.y >= this.C.H - 1.9) {
             r.y = this.C.H - 1.9; r.fin = this.raceT; r.st = 'done'; this.pad(p); Audio2.beep(true);
-            if (ctx.isLocalHuman(p)) { const first = !this.parts.some(q => q !== p && q.r.fin != null && q.r.fin < r.fin); EB.big(first ? 'Winner' : r.fin.toFixed(2) + ' s', 'gold', first ? r.fin.toFixed(2) + ' s' : '', 1500); EB.shake(0.08, 0.2); }
+            if (ctx.isLocalHuman(p)) { const first = !this.parts.some(q => q !== p && q.r.fin != null && q.r.fin < r.fin); EB.big(first ? 'Winner' : r.fin.toFixed(2) + ' s', 'gold', first ? r.fin.toFixed(2) + ' s' : '', 1500); EB.shake(0.08, 0.2); if (first) EB.fireworks(3, this.laneX(p), this.C.z); }
             World.excite(0.6);
             ctx.send({ t: 'done', pid: p.id, time: +r.fin.toFixed(3) });
           }
@@ -490,7 +496,7 @@ class ClimbEv {
       const a = Math.sin(r.ph * Math.PI * 2), P = ath.tp;
       copyPose(POSES.climbReady, P);
       P.shL = 2.2 + 0.7 * a; P.shR = 2.2 - 0.7 * a; P.elL = 0.6 - 0.5 * a; P.elR = 0.6 + 0.5 * a; P.thL = 0.8 - 0.6 * a; P.thR = 0.8 + 0.6 * a; P.knL = 1.2 - 0.8 * a; P.knR = 1.2 + 0.8 * a; P.saL = P.saR = 0.35; P.head = 0.35;
-      ath.blendTo(r.st === 'done' ? POSES.cheer : r.slip > 0 ? POSES.stumble : P, dt, r.st === 'done' ? 3 : 10);
+      if (r.st === 'done') EB.mood(ath, dt, true); else ath.blendTo(r.slip > 0 ? POSES.stumble : P, dt, 10);
       ath.g.position.set(this.laneX(p), r.y, this.C.z + 0.45);
       if (!lead || r.y > lead.r.y) lead = p;
       if (ctx.isLocalHuman(p)) { sumY += r.y; nH++; }
@@ -504,6 +510,7 @@ class ClimbEv {
           const mode = near ? 'grab' : 'rhy';
           if (mode !== M.mode) { M.mode = mode; if (mode === 'grab') M.h.zones([{ from: at(h - CL_W.EARLY), to: at(h - CL_W.O), cls: 'bad' }, { from: at(h - CL_W.O), to: at(h + CL_W.LATE), cls: 'ok' }, { from: at(h - CL_W.G), to: at(h + CL_W.LATE), cls: 'good' }, { from: at(h - CL_W.P), to: at(h + CL_W.LATE), cls: 'perfect' }]).label('Grab'); else M.h.zones(EB.rhyZones()).label('Rhythm'); }
           M.h.set(near ? clamp(at(r.y), 0, 1) : r.needle || 0);
+          const showM = r.st !== 'done'; if (showM !== M.shown) { M.shown = showM; M.h.show(showM); }
         } else if (near) { c.zones(at(h - CL_W.O), at(h + CL_W.LATE), '#2a3242', '#2a3242'); c.needle(clamp(at(r.y), 0, 1)); } else { c.zones(RHY.G0, RHY.G1); c.needle(r.needle || 0); }
         c.status(r.st === 'done' ? `<b>${r.fin.toFixed(2)} s</b>` : r.slip > 0 ? '<b style="color:#ff7070">Slip</b>' : '');
         const gl = this.glows.get(p.id);
@@ -528,7 +535,7 @@ class ClimbEv {
   applyState(id, a) { const p = this.part(id); if (!p || this.ctx.isOwner(p)) return; p.r.netY = a[0]; p.r.netV = a[1]; p.r.netT = performance.now() / 1000; if (p.r.st === 'idle') p.r.st = 'run'; }
   photoInfo() { return null; }
   replay() { return false; }
-  dispose() { this.dead = true; this.mtrs.forEach(m => m.h.destroy()); this.cards.forEach(c => c.remove()); this.objs.forEach(o => World.scene.remove(o)); this.parts.forEach(p => { p.ath.g.position.y = 0; }); World.climbPads.forEach(m => m.material.emissive.setHex(0x000000)); }
+  dispose() { this.dead = true; this.mtrs.forEach(m => m.h.destroy()); this.cards.forEach(c => c.remove()); EB.free(this.objs); this.parts.forEach(p => { p.ath.g.position.y = 0; }); World.climbPads.forEach(m => m.material.emissive.setHex(0x000000)); }
 }
 
 /* ---------- registry + programmes ---------- */

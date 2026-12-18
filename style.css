@@ -114,7 +114,7 @@ kbd.tch.act{background:var(--gold2);color:#1b1300}
 .ev .ord:empty{display:none}
 .ev .how{position:absolute;right:8px;top:8px;width:24px;height:24px;padding:0;border-radius:50%;font-size:12px;background:rgba(255,255,255,.1);color:var(--txt2);opacity:0;transition:opacity .2s}
 .ev:hover .how,.ev.sel .how{opacity:1}
-@media (hover:none){.ev .how{opacity:.8}}
+@media (hover:none){.ev .how{opacity:.35}.ev.sel .how{opacity:1}}
 .picker[data-tab=custom] .how{display:none}
 
 /* players */
@@ -138,7 +138,7 @@ button.add{width:100%;padding:11px;border-radius:14px;border:1px dashed rgba(255
 #codeIn::placeholder{color:rgba(255,255,255,.25);letter-spacing:6px}
 
 /* settings */
-.atm{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.atm{display:grid;grid-template-columns:repeat(var(--n,3),1fr);gap:10px}
 .atm button{padding:6px 6px 10px;border-radius:16px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px var(--line);display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .atm .pv{display:block;height:64px;border-radius:11px}
 .atm b{font-size:14px}
@@ -472,3 +472,25 @@ body.rm .fxm{animation:none!important}
 #fxHint kbd{margin:0 2px;vertical-align:1px}
 
 #lobCpu .chips{gap:5px}#lobCpu .chips button{width:32px;height:36px;border-radius:10px;font-size:14px}
+
+/* home: stadium mode pills (day / golden / night / snow) */
+.aq{display:flex;gap:6px;margin-top:clamp(14px,3vh,24px);padding:5px;border-radius:999px;background:rgba(6,12,32,.62);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:inset 0 0 0 1px var(--line),0 10px 30px rgba(0,0,0,.35)}
+.aq:empty{display:none}
+.aq button{display:flex;align-items:center;gap:7px;padding:7px 15px 7px 11px;border-radius:999px;background:transparent;color:var(--txt2);font-size:13px;font-weight:700;transition:background .25s,color .25s,box-shadow .25s}
+.aq button .ai{font-size:15px;line-height:1;filter:saturate(.6);transition:filter .25s,transform .3s var(--ease)}
+.aq button:hover{color:#fff;transform:none}
+.aq button.on{background:rgba(255,255,255,.95);color:#0b1430;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.aq button.on .ai{filter:none;transform:scale(1.15)}
+@media (max-height:500px){.aq{margin-top:10px}.aq button{padding:5px 12px 5px 9px;font-size:12px}}
+.mcard .steps{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+.mcard .steps span{display:inline-flex;align-items:center;gap:6px;padding:5px 11px 5px 5px;border-radius:999px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px;font-weight:700}
+.mcard .steps i{font-style:normal;width:19px;height:19px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--gold);color:#1b1300;font:800 11px/1 var(--fm)}
+@media (max-height:500px){
+  .picker .grid.single{grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:8px}
+  .picker .grid.single .ev{display:grid;grid-template-columns:28px 1fr;grid-template-rows:auto auto;column-gap:10px;align-items:center;padding:8px 10px;border-radius:13px}
+  .picker .grid.single .ev:not(.sel) .how{display:none}.picker .grid.single .ev.sel{padding-right:32px}
+  .picker .grid.single .ev .i{grid-row:1/3;margin:0;font-size:22px;text-align:center}
+  .picker .grid.single .ev .n{font-size:13px}.picker .grid.single .ev .d{margin-top:1px;font-size:11px}
+  .picker .grid.single .ev .how{top:50%;margin-top:-12px;right:6px}.picker .grid.single .ev .ord{top:50%;margin-top:-12px;right:6px}
+  .picker .grid.prog .ev.full{padding:10px 12px}
+}

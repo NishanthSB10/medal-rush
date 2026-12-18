@@ -9,7 +9,9 @@
    motion (breathing, weight shift, hair bounce, blinks, expressions).
    Procedural pose generators live in js/anim.js (Anim.*).
    ============================================================ */
-const POSE_KEYS = ['rootY', 'pitch', 'lean', 'twist', 'side', 'head', 'thL', 'thR', 'knL', 'knR', 'anL', 'anR', 'abL', 'abR', 'shL', 'shR', 'saL', 'saR', 'elL', 'elR', 'wrL', 'wrR'];
+const POSE_KEYS = ['rootY', 'rootZ', 'pitch', 'lean', 'twist', 'side', 'head', 'thL', 'thR', 'knL', 'knR', 'anL', 'anR', 'abL', 'abR', 'shL', 'shR', 'saL', 'saR', 'elL', 'elR', 'wrL', 'wrR', 'twL', 'twR'];
+/* rootZ: forward shift of the hips (crouches keep feet/hands planted); twL/twR: upper-arm twist about its own axis
+   (+ turns the elbow bend inward, toward the body). Both default 0 = the original rig. */
 function mkPose(o) { const p = {}; POSE_KEYS.forEach(k => p[k] = 0); p.elL = p.elR = 0.15; p.saL = p.saR = 0.08; return Object.assign(p, o || {}); }
 function lerpPose(a, b, t, out) { out = out || {}; for (const k of POSE_KEYS) out[k] = a[k] + (b[k] - a[k]) * t; return out; }
 function copyPose(a, out) { for (const k of POSE_KEYS) out[k] = a[k]; return out; }
@@ -17,9 +19,9 @@ function copyPose(a, out) { for (const k of POSE_KEYS) out[k] = a[k]; return out
 const POSES = {
   stand: mkPose({}),
   ready: mkPose({ lean: 0.08, shL: 0.1, shR: 0.1, elL: 0.3, elR: 0.3 }),
-  // crouch in the blocks ("on your marks"); left foot forward
-  marks: mkPose({ rootY: -0.5, lean: 1.15, head: -0.6, thL: 1.95, knL: 2.25, anL: -0.5, thR: 1.2, knR: 2.3, anR: -0.4, shL: 1.15, shR: 1.15, saL: 0.12, saR: 0.12, elL: 0, elR: 0 }),
-  set: mkPose({ rootY: -0.3, lean: 1.3, head: -0.7, thL: 1.55, knL: 1.6, anL: -0.4, thR: 0.75, knR: 1.15, anR: -0.4, shL: 1.32, shR: 1.32, saL: 0.12, saR: 0.12, elL: 0, elR: 0 }),
+  // crouch in the blocks ("on your marks"); left foot forward. Solved so hands (z .44) and feet (z -.1/-.45) stay planted marks->set
+  marks: mkPose({ rootZ: -0.12, rootY: -0.43, lean: 1.44, head: -0.2, thL: 0.81, knL: 2.15, anL: 0.3, thR: -0.05, knR: 1.61, anR: 0.5, shL: 1.43, shR: 1.43, saL: 0.12, saR: 0.12, elL: 0, elR: 0, wrL: 0.25, wrR: 0.25 }),
+  set: mkPose({ rootZ: -0.12, rootY: -0.15, lean: 2.08, head: -0.62, thL: 0.5, knL: 1.32, anL: 0.35, thR: -0.24, knR: 0.7, anR: 0.5, shL: 2.14, shR: 2.14, saL: 0.12, saR: 0.12, elL: 0.05, elR: 0.05, wrL: 0.25, wrR: 0.25 }),
   // weightlifting
   wlSetup: mkPose({ rootY: -0.42, lean: 0.62, head: -0.25, thL: 1.45, thR: 1.45, knL: 1.75, knR: 1.75, anL: -0.2, anR: -0.2, abL: 0.22, abR: 0.22, shL: 0.62, shR: 0.62, saL: 0.22, saR: 0.22, elL: 0, elR: 0 }),
   wlPull: mkPose({ rootY: -0.02, lean: -0.12, head: 0.1, thL: 0.05, thR: 0.05, knL: 0.08, knR: 0.08, anL: 0.5, anR: 0.5, abL: 0.12, abR: 0.12, shL: -0.12, shR: -0.12, saL: 0.22, saR: 0.22, elL: 0.6, elR: 0.6 }),
@@ -49,8 +51,8 @@ const POSES = {
   point: mkPose({ lean: -0.05, head: 0.2, twist: -0.15, shR: 2.1, saR: 0.55, elR: 0.05, shL: 0.1, saL: 0.15, elL: 0.6 }),
   crouchHop: mkPose({ rootY: -0.13, lean: 0.35, head: 0.15, thL: 0.62, thR: 0.62, knL: 1.05, knR: 1.05, anL: -0.15, anR: -0.15, shL: -0.4, shR: -0.4, saL: 0.2, saR: 0.2, elL: 0.5, elR: 0.5 }),
   airHop: mkPose({ lean: -0.08, head: 0.35, thL: 0.35, thR: 0.2, knL: 0.75, knR: 0.6, anL: 0.35, anR: 0.35, shL: 2.9, shR: 2.9, saL: 0.4, saR: 0.4, elL: 0.15, elR: 0.15 }),
-  handsHead: mkPose({ lean: -0.05, head: -0.15, shL: 2.25, shR: 2.25, saL: 0.95, saR: 0.95, elL: 2.45, elR: 2.45 }),
-  handsKnees: mkPose({ rootY: -0.1, lean: 1.0, head: 0.55, thL: 0.42, thR: 0.42, knL: 0.62, knR: 0.62, anL: -0.12, anR: -0.12, shL: 0.62, shR: 0.62, saL: 0.14, saR: 0.14, elL: 0.12, elR: 0.12 }),
+  handsHead: mkPose({ lean: -0.05, head: -0.15, shL: -0.39, shR: -0.39, saL: 2.65, saR: 2.65, elL: 1.79, elR: 1.79, twL: 1.89, twR: 1.89 }),
+  handsKnees: mkPose({ rootY: -0.1, lean: 1.32, head: 0.55, thL: 0.56, thR: 0.56, knL: 1.14, knR: 1.14, anL: -0.12, anR: -0.12, shL: 0.9, shR: 0.9, saL: -0.02, saR: -0.02, elL: 0.05, elR: 0.05 }),
   takeoff: mkPose({ lean: 0.05, head: 0.15, thL: 1.35, knL: 1.5, anL: -0.3, thR: -0.4, knR: 0.12, anR: 0.55, shL: -0.5, saL: 0.15, elL: 0.6, shR: 2.0, saR: 0.15, elR: 0.6 }),
   javFollow: mkPose({ lean: 0.7, twist: 0.55, head: 0.1, shR: 1.0, saR: 0.25, elR: 0.25, shL: -0.4, saL: 0.3, elL: 0.8, thL: 0.75, knL: 0.35, thR: -0.2, knR: 0.9 }),
   shotFollow: mkPose({ rootY: -0.05, lean: 0.45, twist: 0.7, head: 0.25, shR: 1.5, saR: 0.4, elR: 0.1, shL: 0.1, saL: 1.0, elL: 0.9, thL: 0.3, knL: 0.4, thR: -0.2, knR: 0.5 })
@@ -321,11 +323,14 @@ const AthGeo = (() => {
   let done = false;
   function init() {
     if (done) return G; done = true;
-    const { prof, surf, tf, merge, capTop, capBot, ptab } = S;
+    const { prof, tf, merge, capTop, capBot, ptab } = S;
+    /* 'low' graphics at first build: ~40% fewer triangles on the big swept surfaces */
+    const LQ = (window.World && World.quality === 'low') ? 0.62 : 1;
+    const surf = LQ === 1 ? S.surf : (P, o = {}) => S.surf(P, Object.assign({}, o, { seg: Math.max(8, Math.round((o.seg || 16) * LQ)), rings: (o.rings || 16) > 4 ? Math.max(4, Math.round((o.rings || 16) * LQ)) : o.rings }));
     /* head */
     const headP = prof([[-0.02, 0, 0, 0.045], [-0.018, 0.02, 0.016, 0.046], [-0.008, 0.04, 0.034, 0.042], [0.01, 0.06, 0.06, 0.03], [0.04, 0.077, 0.084, 0.02], [0.075, 0.09, 0.101, 0.01], [0.115, 0.097, 0.11, 0.003], [0.155, 0.099, 0.113, -0.004], [0.19, 0.091, 0.105, -0.01], [0.217, 0.072, 0.085, -0.013], [0.234, 0.044, 0.054, -0.014], [0.242, 0.015, 0.02, -0.014], [0.243, 0, 0, -0.014]], 90);
     G.headP = headP;
-    const sph = (r, ws = 12, hs = 8) => new THREE.SphereGeometry(r, ws, hs);
+    const sph = (r, ws = 12, hs = 8) => new THREE.SphereGeometry(r, Math.max(6, Math.round(ws * LQ)), Math.max(4, Math.round(hs * LQ)));
     const head = surf(headP, { seg: 28, rings: 24 });
     const nose = merge([tf(sph(1, 10, 8), [0, 0.092, 0.104], [-0.35, 0, 0], [0.011, 0.03, 0.016]), tf(sph(1, 10, 8), [0, 0.072, 0.108], null, [0.016, 0.011, 0.014])]);
     const earL = tf(sph(1, 10, 8), [0.098, 0.108, -0.006], [0, 0.3, 0], [0.015, 0.03, 0.022]);
@@ -369,7 +374,7 @@ const AthGeo = (() => {
     /* pelvis / shorts (pelvis local) */
     G.pelvis = surf(prof([[-0.15, 0, 0, 0], [-0.147, 0.05, 0.04, 0], [-0.125, 0.12, 0.085, -0.004], [-0.06, 0.163, 0.108, -0.012], [0.0, 0.164, 0.107, -0.01], [0.06, 0.156, 0.106, 0.0], [0.11, 0.153, 0.105, 0.002], [0.128, 0.152, 0.104, 0.002], [0.132, 0.12, 0.08, 0], [0.134, 0, 0, 0]]), { seg: 24, rings: 16, ex: 2.4 });
     G.waist = surf(prof([[0.09, 0.154, 0.105, 0.002], [0.13, 0.152, 0.104, 0.002]]), { seg: 24, rings: 2, ex: 2.4, grow: 0.003 });
-    const legP = prof([[-0.18, 0.099, 0.095, 0.006], [-0.1, 0.101, 0.099, 0.004], [-0.02, 0.1, 0.1, 0.0], [0.07, 0.094, 0.094, 0.0]]);
+    const legP = prof([[-0.18, 0.093, 0.092, 0.008], [-0.1, 0.096, 0.097, 0.005], [-0.02, 0.097, 0.099, 0.0], [0.07, 0.094, 0.094, 0.0]]);
     G.shortLeg = surf(legP, { seg: 16, rings: 5 });
     G.hem = surf(legP, { seg: 16, rings: 2, y0: -0.18, y1: -0.162, grow: 0.0028 });
     /* legs */
@@ -384,9 +389,11 @@ const AthGeo = (() => {
     const soleRows = [[-0.084, 0, 0, 0.0515], [-0.08, 0.034, 0.0085, 0.0515], [-0.06, 0.047, 0.0085, 0.0515], [0.0, 0.052, 0.0085, 0.0515], [0.07, 0.057, 0.0085, 0.0515], [0.13, 0.054, 0.0085, 0.05], [0.18, 0.042, 0.0085, 0.047], [0.205, 0.024, 0.0075, 0.043], [0.214, 0, 0, 0.041]];
     G.sole = surf(prof(soleRows), { seg: 16, rings: 12, ex: 5 }).rotateX(Math.PI / 2);
     /* arms */
-    const uarmP = prof([...capBot(-0.29, 0.035, 0.036, 0, 0.025), [-0.29, 0.035, 0.036, 0], [-0.22, 0.04, 0.04, 0], [-0.13, 0.048, 0.047, 0.006], [-0.05, 0.053, 0.05, 0], [0, 0.052, 0.05, 0], ...capTop(0, 0.052, 0.05, 0, 0.042)]);
+    const uarmP = prof([...capBot(-0.29, 0.038, 0.039, 0, 0.026), [-0.29, 0.038, 0.039, 0], [-0.22, 0.045, 0.046, 0.002], [-0.14, 0.055, 0.056, 0.01], [-0.07, 0.06, 0.057, 0.004], [0, 0.058, 0.055, 0], ...capTop(0, 0.058, 0.055, 0, 0.045)]);
     G.uarm = surf(uarmP, { seg: 14, rings: 18 });
-    const farmP = prof([...capBot(-0.265, 0.025, 0.02, 0, 0.012), [-0.265, 0.025, 0.02, 0], [-0.2, 0.028, 0.024, 0], [-0.1, 0.038, 0.034, 0.004], [-0.04, 0.04, 0.037, 0], [0, 0.036, 0.036, 0], ...capTop(0, 0.036, 0.036, 0, 0.03)]);
+    /* deltoid: rounded shoulder cap riding on the upper arm, hides the joint seam */
+    G.delt = tf(sph(1, 14, 10), [-0.014, -0.05, -0.004], [0, 0, 0.35], [0.058, 0.07, 0.06]);
+    const farmP = prof([...capBot(-0.265, 0.027, 0.021, 0, 0.012), [-0.265, 0.027, 0.021, 0], [-0.2, 0.031, 0.026, 0], [-0.1, 0.042, 0.037, 0.005], [-0.04, 0.044, 0.04, 0], [0, 0.039, 0.039, 0], ...capTop(0, 0.039, 0.039, 0, 0.032)]);
     G.farm = surf(farmP, { seg: 12, rings: 16 });
     G.wband = surf(farmP, { seg: 12, rings: 2, y0: -0.255, y1: -0.205, grow: 0.0065 });
     /* hand (wrist local): palm + curled fingers + thumb, thumb toward +z */
@@ -462,9 +469,9 @@ class Athlete {
     if (o.band) M(A.band, kit, this.headG, false);
     // arms
     const arm = (sg) => {
-      const sh = G(this.chest, sg * 0.2, -0.02, 0);
+      const sh = G(this.chest, sg * 0.2, -0.02, 0); sh.rotation.order = 'XZY';   // twist about the arm axis first
       const sl = o.suit ? kit : skin;
-      M(A.uarm, sl, sh);
+      M(A.uarm, sl, sh); const dl = M(A.delt, sl, sh); dl.scale.x = sg;
       const el = G(sh, 0, -0.29, 0);
       M(A.farm, sl, el);
       if (o.band && !o.suit) M(A.wband, kit, el, false);
@@ -501,7 +508,7 @@ class Athlete {
   }
   apply() {
     const p = this.pose, o = this.ov;
-    this.pelvis.position.set(o.hx, this.hipH + p.rootY, 0);
+    this.pelvis.position.set(o.hx, this.hipH + p.rootY, p.rootZ);
     this.body.rotation.x = p.pitch;
     this.body.position.y = o.hop;
     this.spine.rotation.set(p.lean + o.lean, p.twist + o.twist, p.side + o.side);
@@ -511,7 +518,7 @@ class Athlete {
     this.lL.hp.rotation.set(-p.thL, 0, p.abL + hz); this.lR.hp.rotation.set(-p.thR, 0, -p.abR + hz);
     this.lL.kn.rotation.x = p.knL; this.lR.kn.rotation.x = p.knR;
     this.lL.an.rotation.set(p.anL - p.knL + p.thL, 0, -hz); this.lR.an.rotation.set(p.anR - p.knR + p.thR, 0, -hz);  // keep foot roughly level
-    this.aL.sh.rotation.set(-p.shL, 0, p.saL); this.aR.sh.rotation.set(-p.shR, 0, -p.saR);
+    this.aL.sh.rotation.set(-p.shL, p.twL, p.saL); this.aR.sh.rotation.set(-p.shR, -p.twR, -p.saR);
     this.aL.el.rotation.x = -p.elL; this.aR.el.rotation.x = -p.elR;
     this.aL.wr.rotation.x = p.wrL; this.aR.wr.rotation.x = p.wrR;
     const b = o.br; this.rib.scale.set(1 + b * 0.45, 1 + b * 0.12, 1 + b); this.chest.position.y = 0.47 + b * 0.35;
@@ -645,7 +652,7 @@ var Equip = (() => {
   const V2 = (a) => a.map(p => new THREE.Vector2(p[0], p[1]));
   const lathe = (pts, seg = 24) => new THREE.LatheGeometry(V2(pts), seg);
   const mesh = (geo, mat, cast = true) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; return m; };
-  const steel = () => once('steel', () => std({ color: 0xd5d8dc, metalness: 0.95, roughness: 0.22 }));
+  const steel = () => once('steel', () => std({ color: 0xdfe2e6, metalness: 0.8, roughness: 0.24 }));
   const dark = () => once('dark', () => std({ color: 0x1b1d21, metalness: 0.3, roughness: 0.45 }));
   /* ---- javelin: tapered shaft along x, steel head at +x, cord grip at x 0..0.2 ---- */
   function javelin() {
@@ -683,8 +690,8 @@ var Equip = (() => {
         bar: new THREE.CylinderGeometry(0.014, 0.014, 1.31, 14, 1, true).rotateZ(Math.PI / 2),
         sleeve: lathe([[0.016, -0.215], [0.025, -0.21], [0.025, 0.2], [0.032, 0.205], [0.032, 0.215], [0.016, 0.215], [0.016, -0.215]], 20).rotateZ(Math.PI / 2),
         collar: lathe([[0.025, -0.022], [0.04, -0.022], [0.044, -0.015], [0.044, 0.015], [0.04, 0.022], [0.025, 0.022], [0.025, -0.022]], 20).rotateZ(Math.PI / 2),
-        mBar: std({ map: knurl, metalness: 0.9, roughness: 0.35, color: 0xffffff }),
-        mSleeve: std({ color: 0xe6e8eb, metalness: 1.0, roughness: 0.12 })
+        mBar: std({ map: knurl, metalness: 0.7, roughness: 0.32, color: 0xffffff }),
+        mSleeve: std({ color: 0xeef0f2, metalness: 0.82, roughness: 0.16 })
       };
     });
     const bar = mesh(G.bar, G.mBar); g.add(bar);
@@ -706,7 +713,7 @@ var Equip = (() => {
   }
   /* ---- shot (r 0.065) ---- */
   function shot() {
-    const G = once('shot', () => ({ geo: new THREE.SphereGeometry(0.065, 28, 18), mat: std({ color: 0x4b4e54, metalness: 0.85, roughness: 0.36 }) }));
+    const G = once('shot', () => ({ geo: new THREE.SphereGeometry(0.065, 28, 18), mat: std({ color: 0x6a6e76, metalness: 0.62, roughness: 0.34 }) }));
     const g = new THREE.Group(); g.add(mesh(G.geo, G.mat)); return g;
   }
   /* ---- discus: flat in xz (axis y), r 0.11 ---- */
@@ -728,7 +735,7 @@ var Equip = (() => {
       wire: new THREE.CylinderGeometry(0.0028, 0.0028, 1.1, 5).rotateX(Math.PI / 2),
       loop: new THREE.TorusGeometry(0.045, 0.0065, 8, 22).rotateY(Math.PI / 2),
       grip: new THREE.CylinderGeometry(0.011, 0.011, 0.085, 10),
-      mBall: std({ color: 0x5a5d63, metalness: 0.85, roughness: 0.3 }), mGrip: std({ color: 0x18191c, roughness: 0.8 })
+      mBall: std({ color: 0x737780, metalness: 0.62, roughness: 0.3 }), mGrip: std({ color: 0x18191c, roughness: 0.8 })
     }));
     const g = new THREE.Group();
     g.add(mesh(G.ball, G.mBall));

@@ -38,7 +38,7 @@ function rhyZone(n, c) {
 }
 /* returns {vT, event} and updates r.over / r.stumble.
    Top speed needs the needle in the gold band; the rest of the green costs up to 4.5 %,
-   erratic (flailing) tapping costs up to 3 % more, and over-cadence (mashing) drops to 85 % and stumbles. */
+   erratic (flailing) tapping costs up to 3 % more, and over-cadence (mashing) drops to 87 % and stumbles every 1.35 s. */
 function rhySpeed(r, n, vmax, dt) {
   let vT, ev = null;
   if (n < RHY.G0) { vT = vmax * 0.93 * Math.pow(n / RHY.G0, 1.25); r.over = Math.max(0, r.over - dt * 2); }
@@ -48,8 +48,8 @@ function rhySpeed(r, n, vmax, dt) {
     const flow = 1 - 0.03 * clamp(((r.jit || 0) - 0.12) / 0.2, 0, 1);
     vT = vmax * (0.955 + 0.045 * c) * flow; r.over = Math.max(0, r.over - dt * 2);
   }
-  else { vT = vmax * 0.85; r.over += dt; if (r.over > 1.0) { r.stumble = 0.7; r.v *= 0.75; r.over = 0; ev = 'stumble'; } }
-  if (r.stumble > 0) { r.stumble -= dt; vT = Math.min(vT, Math.max(r.v * 0.85, vmax * 0.45)); }
+  else { vT = vmax * 0.87; if (!(r.stumble > 0)) r.over += dt; if (r.over > 1.35) { r.stumble = 0.5; r.v *= 0.85; r.over = 0; ev = 'stumble'; } }
+  if (r.stumble > 0) { r.stumble -= dt; vT = Math.min(vT, vmax * 0.68); }
   const k = vT > r.v ? 0.8 : 1.6;
   r.v += (vT - r.v) * (1 - Math.exp(-k * dt));
   return { vT, ev };
@@ -62,6 +62,7 @@ function tapTime(ev, gameT, ts) {
   return gameT + off;
 }
 
+const EA_TRAILS = true;
 /* ---------- game-feel helpers (FX / World are built by other modules: always call defensively) ---------- */
 const Juice = {
   ff: () => !!(window.G && G.timeScale > 1),                 // bots being fast-forwarded: no slow-mo / pops
@@ -83,11 +84,20 @@ const Juice = {
   shake(a, secs) { if (this.ff()) return; try { if (window.World && World.shake) World.shake(a, secs); else if (window.FX && FX.shake) FX.shake(a, secs); } catch (e) { } },
   haptic(pat) { if (window.FX && FX.haptic) try { FX.haptic(pat); } catch (e) { } },
   excite(v) { try { World.excite(v); } catch (e) { } },
-  dust(x, y, z, n, col) {
-    try { if (World.dust) World.dust(x, y, z, n); else if (World.puff && n >= 6) World.puff.burst(x, y, z, col); } catch (e) { }
+  dust(x, y, z, n, col, power) {
+    try { if (World.dust) World.dust(x, y, z, n, col, power); else if (World.puff && n >= 6) World.puff.burst(x, y, z, col); } catch (e) { }
   },
+  /* remove + free GPU memory (World.release), falling back to a plain scene.remove */
+  release(o) { if (!o) return; try { if (World.release) World.release(o); else World.scene.remove(o); } catch (e) { try { World.scene.remove(o); } catch (e2) { } } },
+  fireworks(n, x, z) { if (this.ff()) return; try { if (World.fireworks) World.fireworks(n, x, z); } catch (e) { } },
+  /* World.trail currently throws in World.update while a trail has < 21 samples (q0 index not clamped in world.js);
+     flip EA_TRAILS on once that is fixed */
+  trail(obj, col, w) { if (!EA_TRAILS) return null; try { if (World.trail) return World.trail(obj, col, w) || null; } catch (e) { } return null; },
   /* crisp zoned meter (FX.meter) or null when FX is missing: callers keep a Card fallback */
   meter(id, opts) { if (!(window.FX && FX.meter)) return null; try { return FX.meter(id, opts); } catch (e) { return null; } },
+  /* Athlete motion extras (athlete.js / anim.js) with plain-pose fallbacks */
+  cheer(ath, dt) { if (ath.celebrate) ath.celebrate(dt); else ath.blendTo(POSES.cheer, dt, 3); },
+  sad(ath, dt) { if (ath.dejected) ath.dejected(dt); else ath.blendTo(POSES.sad, dt, 3); },
   snd(name, a) { try { if (Audio2[name]) Audio2[name](a); } catch (e) { } }
 };
 /* judgement tier from an absolute error and [perfect, great, good] tolerances */
@@ -235,7 +245,7 @@ class RaceEv {
       p.r = { E: 1, x: 0, v: 0, st: 'idle', warned: false, dq: false, fin: null, react: null, air: -1, tox: 0, hh: 0, netX: 0, netV: 0, netT: 0, phx: 0, streak: 0, kick: 0, dustT: 0 };
       rhyReset(p.r);
       this.place(p, -3); p.ath.g.position.y = 0; p.ath.g.visible = true;
-      if (p.cpu) { p.brain = new Brain(p.skill, this.rnd); p.brain.style = ['steady', 'starter', 'closer'][(this.rnd() * 3) | 0]; p.brain.cruise = 5.85 + (this.rnd() - 0.5) * 0.9 * (1.1 - p.skill); p.brain.kickHz = 6.6 + 0.45 * p.skill; }
+      if (p.cpu) { p.brain = new Brain(p.skill, this.rnd); p.brain.style = ['steady', 'starter', 'closer'][(this.rnd() * 3) | 0]; p.brain.cruise = 5.85 - (1 - p.skill) * 0.8 + (this.rnd() - 0.5) * 0.5 * (1.1 - p.skill); p.brain.kickHz = 6.6 + 0.45 * p.skill; }
     });
     // starting blocks
     const bm = new THREE.MeshStandardMaterial({ color: 0x30343a, metalness: 0.6, roughness: 0.4 }), pm = new THREE.MeshStandardMaterial({ color: 0x1c58c9, roughness: 0.6 });
@@ -367,7 +377,7 @@ class RaceEv {
   catchUp(m) { if (m.t === 'go' && !this.went) { m.ei = evTag(); G.ev.msg(m); } }
   resetRunners() {
     this.parts.forEach(p => {
-      const r = p.r; Object.assign(r, { E: 1, x: 0, v: 0, fin: null, react: null, air: -1, tox: 0, hh: 0, streak: 0, kick: 0, locked: false, lockT: 0 }); rhyReset(r);
+      const r = p.r; Object.assign(r, { E: 1, x: 0, v: 0, fin: null, react: null, air: -1, tox: 0, hh: 0, streak: 0, kick: 0, locked: false, lockT: 0, rank: 0 }); rhyReset(r);
       r.st = r.dq ? 'dq' : 'idle';
       const c = this.cards.get(p.id); if (c) Juice.combo(p, 0);
     });
@@ -375,7 +385,7 @@ class RaceEv {
   }
   beginSeq(delay) {
     this.phase = 'marks'; this.seqT = 0; this.gunAt = 2.6 + delay; this.raceT = 0; this.photoTaken = false; this.slowDone = false;
-    this.parts.forEach(p => { if (!p.r.dq) p.r.st = 'marks'; if (p.brain) { const B = p.brain; B.fs = this.rnd() < 0.03 * (1 - p.skill); B.react = (B.style === 'starter' ? 0.13 : B.style === 'closer' ? 0.17 : 0.15) + this.rnd() * 0.1 * (1.5 - p.skill); } });
+    this.parts.forEach(p => { if (!p.r.dq) p.r.st = 'marks'; if (p.brain) { const B = p.brain; B.fs = this.rnd() < 0.03 * (1 - p.skill); B.react = (B.style === 'starter' ? 0.16 : B.style === 'closer' ? 0.2 : 0.18) + this.rnd() * 0.08 * (1.5 - p.skill); } });
     Juice.hint(this.hurdles ? 'Tap {TAP} in rhythm · {ACTION} on the gold' : this.stamina ? 'Cruise in the gold · kick at 100 m' : 'Tap {TAP} in rhythm · stay in the gold', 3000);
     TV.pop('ON YOUR MARKS', 'small', 1700); Audio2.say('On your marks');
     if (this.oval) this.startCam(false); else World.camTo(V3(this.startX + 9, 1.4, TR.laneZ(6) + 3), V3(this.startX - 0.5, 0.5, TR.laneZ(3.5)), 1.5, 40);
@@ -494,7 +504,7 @@ class RaceEv {
             let vm = this.vmax;
             if (this.stamina) {
               r.E = Math.max(0, r.E - dt * (0.0105 + 0.06 * Math.pow(clamp((r.needle - RHY.G0) / (RHY.G1 - RHY.G0), 0, 1.3), 1.5)));
-              vm *= 0.7 + 0.3 * Math.min(1, r.E * 3.5);
+              vm *= 0.78 + 0.22 * Math.min(1, r.E * 3.5);
             }
             const res = rhySpeed(r, r.needle, vm, dt); if (res.ev === 'stumble') this.stumbleFx(p);
           }
@@ -503,8 +513,9 @@ class RaceEv {
           if (this.hurdles && r.st !== 'done') this.hurdleCheck(p, prevX);
           if (r.fin === null && r.x >= this.dist) {
             const f = (this.dist - prevX) / Math.max(1e-4, r.x - prevX);
-            r.fin = this.raceT - dt + f * dt; r.st = 'done';
+            r.fin = this.raceT - dt + f * dt; r.st = 'done'; r.rank = 1 + this.parts.filter(q => q !== p && q.r.fin != null && q.r.fin < r.fin).length;
             if (ctx.isLocalHuman(p)) { const first = !this.parts.some(q => q !== p && q.r.fin != null && q.r.fin < r.fin); TV.pop(first ? 'WINNER!' : r.fin.toFixed(2), first ? 'gold' : 'gold small', 1600); Juice.combo(p, 0); if (first) Juice.flash('rgba(255,215,90,0.25)', 260); }
+            if (!this.fwDone && !this.parts.some(q => q !== p && q.r.fin != null)) { this.fwDone = true; const o = this.ptAt(this.dist, TR.laneZ(3.5)); Juice.fireworks(this.slowDone || ctx.isLocalHuman(p) ? 6 : 3, o.x, o.z); World.excite(1); }
             ctx.send({ t: 'done', pid: p.id, time: +r.fin.toFixed(3), react: +(r.react || 0).toFixed(3) });
           }
         }
@@ -526,7 +537,7 @@ class RaceEv {
       else if (r.react === null && r.v < 0.1) { ath.blendTo(POSES.set, dt, 6); ath.g.position.y = 0; }
       else {
         const acc = r.st === 'done' ? 0 : clamp(1 - r.x / 30, 0, 1) * 0.6 + r.kick * 0.12;
-        if (r.v < 0.3 && r.st === 'done') ath.blendTo(POSES.cheer, dt, 3); else ath.run(dt, Math.max(r.v, r.react !== null ? 1.5 : 0), acc);
+        if (r.v < 0.3 && r.st === 'done') { if (r.rank === 1 || !r.rank && ctx.isLocalHuman(p)) Juice.cheer(ath, dt); else if (r.rank >= this.parts.length && this.parts.length > 2) Juice.sad(ath, dt); else ath.blendTo(POSES.stand || POSES.ready, dt, 3); } else ath.run(dt, Math.max(r.v, r.react !== null ? 1.5 : 0), acc);
         ath.g.position.y = 0;
         // drive-phase dust from the spikes
         if (r.st === 'run' && r.x < 22 && r.v > 3 && (r.dustT -= dt) < 0) { r.dustT = 0.16; const o = this.ptAt(r.x - 0.4, TR.laneZ(p.lane)); Juice.dust(o.x, 0, o.z, 2, 0xb04a3a); }
@@ -649,7 +660,7 @@ class RaceEv {
   }
   photoInfo() { return this.photoOK ? 'PHOTO FINISH' : null; }
   dispose() {
-    this.dead = true; this.objs.forEach(o => World.scene.remove(o));
+    this.dead = true; this.objs.forEach(o => Juice.release(o));
     this.cards.forEach((c, id) => { if (c.hm) c.hm.destroy(); c.remove(); const p = this.part(id); if (p) Juice.combo(p, 0); });
     if (this.speedEl) this.speedEl.remove();
   }
@@ -732,7 +743,7 @@ class TurnEv {
     if (this.ctx.isHost()) { clearTimeout(this.toT); this.toT = setTimeout(() => { if (this.active === p && !this.dead) this.ctx.send({ t: 'att', pid: p.id, n: m.n, kg: m.kg, val: null, ok: false, timeout: 1 }); }, this.turnLimit || 30000); }
   }
   refreshSide() { this.ctx.hud.side(this.parts.map(p => ({ color: p.color, name: p.name, val: this.sideVal(p), act: p === this.active }))); }
-  dispose() { this.dead = true; clearTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => World.scene.remove(o)); }
+  dispose() { this.dead = true; clearTimeout(this.toT); TV.counter(null); if (this.card) this.card.remove(); this.objs && this.objs.forEach(o => Juice.release(o)); }
 }
 
 /* ---------- run-up event shared by long jump and javelin ---------- */
@@ -772,7 +783,7 @@ class RunupEv extends TurnEv {
     this.rec = new Rec([p.ath], this.extras);
     rhyReset(s);
     p.ath.g.position.set(this.start, 0, this.z); p.ath.face(Math.PI / 2); p.ath.setPose(POSES.ready);
-    if (p.brain) { p.brain.reset(1.2); p.brain.angT = this.optAng + (this.rnd() - 0.5) * 18 * (1.2 - p.skill); p.brain.margin = 0.05 + this.rnd() * 0.5 * (1.2 - p.skill); p.brain.holding = false; }
+    if (p.brain) { p.brain.reset(1.2); p.brain.angT = this.optAng + (this.rnd() - 0.5) * 18 * (1.2 - p.skill); p.brain.margin = 0.08 + this.rnd() * 0.5 * (1.2 - p.skill); p.brain.holding = false; }
     this.onBegin && this.onBegin(p);
     World.camTo(V3(this.start - 2, 2.2, this.z + this.camSide * 7), V3(this.start + 5, 1, this.z), 2, 45);
   }
@@ -790,9 +801,10 @@ class RunupEv extends TurnEv {
   }
   release(s) {
     if (s.ph !== 'hold') return; s.ph = 'rel';
-    const foul = s.x > this.line;
+    let foul = s.x > this.line;
     const d = this.distance(s.v, s.ang);
-    const meas = foul ? null : +(d - (this.line - s.x)).toFixed(2);
+    let meas = foul ? null : +(d - (this.line - s.x)).toFixed(2);
+    if (meas != null && meas <= 0) { foul = true; meas = null; }   // took off so early it never reached the board: no mark
     this.ctx.send({ t: 'rel', pid: s.p.id, x: +s.x.toFixed(3), v: +s.v.toFixed(3), ang: +s.ang.toFixed(2), d: +d.toFixed(3), meas, foul });
   }
   msg2(m) {
@@ -813,7 +825,7 @@ class RunupEv extends TurnEv {
         if (s.ph === 'run') {
           for (const tt of p.brain.taps(this.tt, dt)) rhyTap(s, tt);
           const holdDur = p.brain.angT / this.angRate;
-          if (s.x >= this.line - p.brain.margin - s.v * holdDur) { s.ph = 'hold'; s.ang = 0; }
+          if (s.x >= this.line - p.brain.margin - s.v * (holdDur + 2 * dt)) { s.ph = 'hold'; s.ang = 0; }
         } else if (s.ph === 'hold' && s.ang >= p.brain.angT) this.release(s);
       }
       if (s.ph === 'run') { s.needle = rhyNeedle(s, this.tt); const r = rhySpeed(s, s.needle, this.vmax, dt); if (r.ev && this.card) { this.card.flash(); Audio2.ooh(); } }
@@ -854,7 +866,7 @@ class RunupEv extends TurnEv {
     const p = s.p; p.lastOk = good; this.rec.mark('land');
     const lead = good && !this.parts.some(q => q.best != null && q.best >= s.fl.meas);
     TV.pop(good ? txt : 'FOUL', good ? 'gold' : 'red', 1700);
-    if (good && lead) setTimeout(() => { if (!this.dead && this.st === s) TV.pop('NEW LEADER', 'green small', 1200); }, 700);
+    if (good && lead) setTimeout(() => { if (!this.dead && this.st === s) { TV.pop('NEW LEADER', 'green small', 1200); if (this.ctx.isLocalHuman(p)) Juice.fireworks(4, s.p.ath.g.position.x, this.z); } }, 700);
     if (good && (lead || this.ctx.isLocalHuman(p))) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayAtt(s); }, 1100);
     if (good) { World.excite(0.75); Audio2.cheer(); } else { Audio2.ooh(); World.excite(0.35); }
     if (this.ctx.isOwner(p)) setTimeout(() => { if (!this.dead) this.ctx.send({ t: 'att', pid: p.id, n: this.turnN, val: s.fl.meas, ok: !s.fl.foul }); }, 1500);
@@ -887,8 +899,8 @@ class FeelRunup extends RunupEv {
     super.beginAttempt(p, m);
     const s = this.st; s.topJ = false;
     if (this.arc) this.arc.destroy();
-    const sc = 1 / 90, c = this.optAng * sc;
-    this.arc = Juice.meter('ea_arc', { kind: 'arc', label: 'Angle', zones: tierZones(c, this.tol.map(t => t * sc)) });
+    const sc = 1 / this.angMax, c = this.optAng * sc;   // arc spans 0..angMax so the target band reads big
+    this.arc = Juice.meter('ea_arc', { kind: 'arc', label: 'Angle', width: 'min(210px, 26vw, 34vh)', zones: tierZones(c, this.tol.map(t => t * sc)) });
     if (this.arc) this.arc.show(false);
     if (this.ctx.isLocalHuman(p)) Juice.hint('Tap {TAP} in rhythm · hold {ACTION}, release at the line', 3200);
   }
@@ -896,7 +908,8 @@ class FeelRunup extends RunupEv {
     const s = this.st; if (!s || s.p !== p || !this.ctx.isOwner(p)) return;
     const local = this.ctx.isLocalHuman(p);
     if (kind === 'tap' && down && (s.ph === 'ready' || s.ph === 'run')) {
-      if (Cine.active || s.ph === 'ready' && this.tt < 0.45) return;
+      if (Cine.active) return;
+      if (s.ph === 'ready' && this.tt < 0.45) { if (this.tt > 0.15) s.buf = true; return; }
       s.ph = 'run'; rhyTap(s, Math.max(tapTime(this, this.tt, ts), s.lastTap + 0.002));
       if (local) { Audio2.tap(); const c = this.card; if (c) { if (s.taps > 1) c.tick(s.inst / RHY.MAXR, rhyZone(s.inst / RHY.MAXR)); else c.pulse(); } }
     }
@@ -916,7 +929,7 @@ class FeelRunup extends RunupEv {
     setTimeout(() => { if (!this.dead && this.st === s) Juice.judge(p, f.boardQ, f.boardQ === 'foul' ? 'Foul' : f.boardQ === 'miss' ? 'Early' : (gap * 100).toFixed(0) + ' cm'); }, 140);
     Juice.hitstop(f.foul ? 50 : 80);
     if (!f.foul && f.angQ === 'perfect' && (f.boardQ === 'perfect' || f.boardQ === 'great')) { Juice.slowmo(0.45, 1.0); World.excite(0.9); }
-    if (this.arc) { this.arc.set(m.ang / 90); this.arc.value(Math.round(m.ang) + '°'); this.arc.flash(f.angQ); }
+    if (this.arc) { this.arc.set(m.ang / this.angMax); this.arc.value(Math.round(m.ang) + '°'); this.arc.flash(f.angQ); }
     if (this.card) this.card.zoneState(f.angQ === 'perfect' ? 'perfect' : f.foul ? 'over' : '');
   }
   finishAttempt(s, txt, good) {
@@ -925,6 +938,7 @@ class FeelRunup extends RunupEv {
     if (good) Juice.excite(0.85);
   }
   update(dt) {
+    { const s = this.st; if (s && s.buf && s.ph === 'ready' && this.tt >= 0.45 && !Cine.active) { s.buf = false; this.input(s.p, 'tap', true); } }
     super.update(dt);
     const s = this.st; if (!s) return;
     const local = this.ctx.isLocalHuman(s.p), run = s.ph === 'run' || s.ph === 'ready';
@@ -946,7 +960,7 @@ class FeelRunup extends RunupEv {
   drawHud(s) {
     const c = this.card; if (!c) return;
     const hold = s.ph === 'hold', air = s.ph === 'rel' || s.ph === 'air';
-    if (this.arc) { this.arc.show(hold || air); if (hold) { this.arc.set(s.ang / 90); this.arc.value(Math.round(s.ang) + '°'); } }
+    if (this.arc) { this.arc.show(hold || air && s.fl && s.fl.t < 0.8); if (hold) { this.arc.set(s.ang / this.angMax); this.arc.value(Math.round(s.ang) + '°'); } }
     if (s.ph === 'run' || s.ph === 'ready') {
       c.meterShow(true); c.zones(RHY.G0, RHY.G1); c.needle(s.needle || 0); c.zoneState(s.ph === 'run' ? rhyZone(s.needle || 0) : '');
       const left = this.line - s.x;
@@ -954,7 +968,7 @@ class FeelRunup extends RunupEv {
     } else if (hold) {
       if (this.arc) c.meterShow(false);
       else { c.meterShow(true); const a = this.optAng / 90; c.zones(a - this.tol[2] / 90, a + this.tol[2] / 90, '#334', '#334', { g: [a - this.tol[1] / 90, a + this.tol[1] / 90], p: [a - this.tol[0] / 90, a + this.tol[0] / 90] }); c.needle(clamp(s.ang / 90, 0, 1)); }
-      c.status(`<b>${s.ang.toFixed(0)}°</b> · target ${this.optAng}°`);
+      c.status(this.arc ? `Release at <b>${this.optAng}°</b>` : `<b>${s.ang.toFixed(0)}°</b> · ${this.optAng}°`);
     }
     c.speed((s.v * 3.6).toFixed(0) + ' km/h');
     c.speedBar(air ? null : s.v / this.vmax);
@@ -978,17 +992,18 @@ class LongJumpEv extends FeelRunup {
     const x = f.x0 + fx * u;
     if (!f.landed) {
       ath.g.position.set(x, 4 * H * u * (1 - u), this.z);
-      ath.blendTo(u < 0.65 ? POSES.ljAir : POSES.ljLand, dt, u < 0.65 ? 7 : 10);
+      if (ath.jumpPhase && window.Anim && Anim.jumpPose) ath.jumpPhase(dt, u < 0.1 ? 'takeoff' : u < 0.65 ? 'flight' : 'land', u < 0.1 ? u / 0.1 : u < 0.65 ? (u - 0.1) / 0.55 : (u - 0.65) / 0.35);
+      else ath.blendTo(u < 0.65 ? POSES.ljAir : POSES.ljLand, dt, u < 0.65 ? 7 : 10);
       if (u < 0.6) { ath.pose.thL += Math.sin(f.t * 14) * 0.02; }
       World.camTo(V3(x - 2.5, 2.2, this.z + this.camSide * 7.5), V3(x + 2, 0.8, this.z), 4, 45);
       if (u >= 1) {
         f.landed = true; f.lt = 0;
-        if (x > SITES.lj.pitA - 0.3) { World.puff.burst(x, 0, this.z); Audio2.sand(); const m = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6c42, roughness: 1 })); m.position.set(x - 0.05, 0.025, this.z); World.scene.add(m); this.objs.push(m); }
+        if (x > SITES.lj.pitA - 0.3) { World.puff.burst(x, 0, this.z); Juice.dust(x, 0, this.z, 14, 0xe0c28f, 1.5); Audio2.sand(); const m = new THREE.Mesh(new THREE.CircleGeometry(0.22, 16).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8a6c42, roughness: 1 })); m.position.set(x - 0.05, 0.025, this.z); World.scene.add(m); this.objs.push(m); }
         this.finishAttempt(s, f.foul ? '🚩 FOUL' : f.meas.toFixed(2) + ' m', !f.foul);
       }
     } else {
       f.lt += dt; ath.g.position.y = 0;
-      ath.blendTo(f.lt > 0.9 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ljLand, dt, 3);
+      if (f.lt > 0.9) { if (f.foul) Juice.sad(ath, dt); else Juice.cheer(ath, dt); } else ath.blendTo(POSES.ljLand, dt, 3);
       World.camTo(V3(x - 1, 2.6, this.z + this.camSide * 6), V3(x - 0.5, 0.4, this.z), 2, 45);
     }
     if (this.card) this.card.status(f.landed ? (f.foul ? '<b style="color:#ff7070">Foul</b>' : `<b>${f.meas.toFixed(2)} m</b>`) : '');
@@ -1013,7 +1028,8 @@ class JavelinEv extends FeelRunup {
     let d = this.k * Vr * Vr * Math.max(0.1, Math.sin(2 * a)) / 9.81;
     return Math.max(3, d);
   }
-  onBegin(p) { this.jav.visible = true; }
+  onBegin(p) { this.jav.visible = true; if (this.trl) { this.trl.stop(); this.trl = null; } }
+  dispose() { if (this.trl) this.trl.stop(); super.dispose(); }
   carry(s, dt) {
     const ath = s.p.ath;
     if (s.ph !== 'hold') { const tp = ath.pose; tp.shR = 2.0; tp.saR = 0.5; tp.elR = 1.9; tp.shL = 0.6 + 0.4 * Math.sin(ath.phase * 6.283); ath.apply(); }
@@ -1024,13 +1040,16 @@ class JavelinEv extends FeelRunup {
   onRelease(s) {
     const f = s.fl; f.flat = f.ang < 9; if (f.flat && !f.foul) { f.foul = true; f.meas = null; f.flatFoul = true; }
     Audio2.whoosh();
+    if (this.trl) this.trl.stop(); this.trl = Juice.trail(this.jav, f.foul ? 0xff7a6a : 0xfff0b0, 0.05);
   }
   flight(s, dt) {
     const f = s.fl, ath = s.p.ath; if (!f) return;
     f.t += dt;
     // throwing motion then follow-through
     ath.g.position.x = f.x0 + Math.min(f.t, 0.6) * f.v * 0.5;
-    ath.blendTo(f.t < 0.5 ? POSES.javThrow : (f.landed && f.lt > 0.6 ? (f.foul ? POSES.sad : POSES.cheer) : POSES.ready), dt, f.t < 0.5 ? 14 : 4);
+    if (f.landed && f.lt > 0.6) { if (f.foul) Juice.sad(ath, dt); else Juice.cheer(ath, dt); }
+    else if (f.t < 0.5) ath.blendTo(POSES.javThrow, dt, 14);
+    else ath.blendTo(POSES.javFollow || POSES.ready, dt, POSES.javFollow ? 8 : 4);
     const T = 1.4 + f.d / 28, u = clamp(f.t / T, 0, 1);
     const H = clamp(f.d * Math.tan(clamp(f.ang, 5, 70) * DEG) / 4 * 0.55, 1.5, 32);
     const h0 = 2.0;
@@ -1043,7 +1062,8 @@ class JavelinEv extends FeelRunup {
         f.landed = true; f.lt = 0;
         if (f.flatFoul) { this.jav.rotation.z = 0; this.jav.position.y = 0.03; }
         else { this.jav.rotation.z = -0.5; this.jav.position.y = 0.45; }
-        World.puff.burst(x + 1.2, 0, this.z, 0x6b5a3a); Audio2.thud();
+        World.puff.burst(x + 1.2, 0, this.z, 0x6b5a3a); Audio2.thud(); if (this.trl) { this.trl.stop(); this.trl = null; }
+        Juice.dust(x + 1.2, 0, this.z, 10, 0x6b5a3a, 1.2); Juice.shake(0.08, 0.2);
         if (!f.foul) { const fl = new THREE.Group(); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6), new THREE.MeshStandardMaterial({ color: 0xffffff })); pole.position.y = 0.6; fl.add(pole); const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.28), new THREE.MeshStandardMaterial({ color: s.p.color, side: THREE.DoubleSide })); flag.position.set(0.2, 1.05, 0); fl.add(flag); fl.position.set(x + 1.2, 0, this.z + 0.6); World.scene.add(fl); this.objs.push(fl); }
         this.finishAttempt(s, f.foul ? (f.flatFoul ? '🚩 FLAT - NO THROW' : '🚩 FOUL') : f.meas.toFixed(2) + ' m', !f.foul);
       }
@@ -1108,7 +1128,7 @@ class LiftEv extends TurnEv {
   }
   beginAttempt(p, m) {
     this.lineup();
-    if (this.bar) { World.scene.remove(this.bar); }
+    if (this.bar) { Juice.release(this.bar); }
     this.bar = makeBarbell(m.kg); this.barKg = m.kg; World.scene.add(this.bar);
     this.barFloor = V3(this.W.x, this.floorY + 0.225, this.W.z - 0.32);
     this.bar.position.copy(this.barFloor); this.bar.rotation.set(0, 0, 0);
@@ -1117,7 +1137,7 @@ class LiftEv extends TurnEv {
     p.ath.g.position.set(this.W.x, this.floorY, this.W.z + 1.4); p.ath.face(Math.PI); p.ath.setPose(POSES.stand);
     this.rec = new Rec([p.ath], [this.bar]);
     World.judgeLights.forEach(l => l.material.color.setHex(0x222222));
-    if (p.brain) { p.brain.reset(1.6); }
+    if (p.brain) { p.brain.reset(1.6); p.brain.aim = undefined; p.brain.aimPh = null; }
     if (this.tm) this.tm.destroy();
     this.tm = Juice.meter('ea_wl', { kind: 'needle', big: true, zones: [] }); if (this.tm) this.tm.show(false);
     World.camTo(V3(this.W.x + 1.6, 1.9, this.W.z - 5.2), V3(this.W.x, 1.3, this.W.z), 1.5, 42);
@@ -1167,7 +1187,7 @@ class LiftEv extends TurnEv {
         const B = p.brain, sk = p.skill;
         if (s.ph === 'ready' && this.tt > 1.6) this.setPh(s, 'pull');
         if (s.ph === 'pull' || s.ph === 'stand') { const n = B.taps(this.tt, dt).length; const k = 1.05 + sk * 0.45 - s.d * 0.25; for (let i = 0; i < n; i++) { if (s.ph === 'pull') s.P += 0.085 * (1 - 0.32 * s.d) * k; else s.P2 += 0.09 * (1 - 0.28 * s.d) * k; } }
-        if ((s.ph === 'catch' || s.ph === 'jerk')) { if (B.aim === undefined || B.aimPh !== s.ph) { B.aimPh = s.ph; B.aim = s.win + (this.rnd() - 0.5) * (0.5 - sk * 0.3 + s.d * 0.12); } if (s.m >= B.aim) { B.aim = 9; this.input(p, 'act', true); } }
+        if ((s.ph === 'catch' || s.ph === 'jerk')) { if (B.aim === undefined || B.aimPh !== s.ph) { B.aimPh = s.ph; B.aim = s.win + (this.rnd() - 0.5) * (0.36 - sk * 0.24 + s.d * 0.14); } if (s.m >= B.aim) { B.aim = 9; this.input(p, 'act', true); } }
         if (s.ph === 'hold') { const err = s.b + s.bv * 0.25; if (this.rnd() < dt * (4 + sk * 6)) { if (err > 0.15) this.input(p, 'tap', true); else if (err < -0.15) this.input(p, 'act', true); } }
       }
       if (s.ph === 'ready' && (this.tt > 8 || s.buf && this.tt > 1.3)) { this.setPh(s, 'pull'); if (s.buf) { s.buf = false; s.P += 0.085 * (1 - 0.32 * s.d); } }
@@ -1187,7 +1207,8 @@ class LiftEv extends TurnEv {
       const prev = s.lastPh; s.lastPh = s.ph;
       if (s.ph === 'jerk') this.rec.mark('jerk');
       if (s.ph === 'good') { World.judgeLights.forEach(l => l.material.color.setHex(0xffffff)); TV.pop('GOOD LIFT!', 'gold', 1800); this.ctx.hud.big('', s.kg + ' kg', 2200);
-        if (this.ctx.isLocalHuman(p) || s.kg >= Math.max(0, ...this.parts.map(q => q.best || 0))) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayLift(s); }, 1500); World.excite(0.95); Audio2.cheer(1.3); p.lastOk = true; s.dropAt = 1.1; }
+        if (this.ctx.isLocalHuman(p) || s.kg >= Math.max(0, ...this.parts.map(q => q.best || 0))) setTimeout(() => { if (!this.dead && this.st === s && G.timeScale === 1) this.replayLift(s); }, 1500); World.excite(0.95); Audio2.cheer(1.3); p.lastOk = true; s.dropAt = 1.1;
+        if (s.kg > Math.max(0, ...this.parts.map(q => q.best || 0))) Juice.fireworks(this.ctx.isLocalHuman(p) ? 6 : 3, this.W.x, this.W.z); }
       if (s.ph === 'fail') { World.judgeLights.forEach(l => l.material.color.setHex(0xe02020)); TV.pop('NO LIFT', 'red', 1700); this.ctx.hud.big('', s.why || '', 2200); Audio2.fail(); World.excite(0.3); Audio2.ooh(); p.lastOk = false; this.dropBar(s); }
       if (s.ph === 'stand' && prev === 'catch') World.excite(0.45);
       if (s.ph === 'hold') World.excite(0.6);
@@ -1264,7 +1285,7 @@ class LiftEv extends TurnEv {
     const ph = WL_CODES[a[0]]; if (ph !== s.ph) { s.ph = ph; s.phT = 0; if (ph === 'good') s.ok = true; if (ph === 'fail') s.ok = false; }
     s.P = a[1]; s.P2 = a[2]; s.m = a[3]; s.b = a[4]; s.holdT = a[5]; s.why = a[6];
   }
-  dispose() { super.dispose(); if (this.tm) this.tm.destroy(); if (this.bar) World.scene.remove(this.bar); World.judgeLights.forEach(l => l.material.color.setHex(0x222222)); }
+  dispose() { super.dispose(); if (this.tm) this.tm.destroy(); if (this.bar) Juice.release(this.bar); World.judgeLights.forEach(l => l.material.color.setHex(0x222222)); }
 }
 
 const EVENTS = {

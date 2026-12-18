@@ -88,3 +88,4 @@ const Net = (() => {
     }
   };
 })();
+window.Net = Net;   // const globals are not window properties: expose for defensive 'window.Net' checks

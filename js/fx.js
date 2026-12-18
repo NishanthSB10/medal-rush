@@ -90,7 +90,7 @@ window.FX = (() => {
           }
         }
       }
-      if (p.ath && p.ath.g && p.ath.g.visible && _v && window.World && World.camera) {
+      if (p.ath && p.ath.g && p.ath.g.visible && _v && typeof World !== 'undefined' && World.camera) {
         p.ath.g.getWorldPosition(_v); _v.y += 2.15; _v.project(World.camera);
         if (_v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1) {
           return { x: (_v.x * 0.5 + 0.5) * innerWidth, y: Math.max(70, (-_v.y * 0.5 + 0.5) * innerHeight) };
@@ -287,7 +287,7 @@ window.FX = (() => {
     return hintEl;
   }
 
-  function shake(a, s) { if (window.World && World.shake && !reduced()) try { World.shake(a, s); } catch (e) { } }
+  function shake(a, s) { if (typeof World !== 'undefined' && World.shake && !reduced()) try { World.shake(a, s); } catch (e) { } }
   function clear() {
     meters.forEach(m => m.destroy()); meters.clear();
     combos.forEach(e => e.remove()); combos.clear(); live.clear();

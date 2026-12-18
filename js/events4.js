@@ -181,6 +181,7 @@ function bowlNext(rolls, last) {
 const BW_PH = ['wait', 'aim', 'spin', 'swing', 'run', 'roll', 'show'];
 const BW_PG = [0.8, 0.93];   // green zone of the power meter
 const BW_PP = [0.845, 0.89]; // perfect band inside it
+const BW_SR = 0.32;          // half-range of the Pocket meter (m either side of the head pin)
 const BW_POCKET = (BW.LZ + 0.065 - (BW.LZ - 0.5));   // aim-meter value of the 1-3 pocket
 class BowlEv extends TurnEv {
   constructor(parts, seed, ctx) {
@@ -344,7 +345,7 @@ class BowlEv extends TurnEv {
       if (u >= 1) {
         s.ph = 'roll'; s.t = 0; this.holdBall(false); s.sim = new BowlSim(s.standing, s.inp.tz, s.inp.hook, s.inp.spd); s.acc = 0; s.crash = false;
         s.steerOut = []; s.steerSent = 0; this.mx = this.drag ? 0 : null; this.mt = 0; s.mx0 = null; s.sm = 0;
-        this.trailFx.start(); this.trailFx.r.col.setHex(p.color).lerp(new THREE.Color(0xffffff), 0.5);
+        this.trailFx.r.col.setHex(p.color).lerp(new THREE.Color(0xffffff), 0.5); this.trailFx.start();
         EB.snd('impact', 0.25); EB.shake(0.04, 0.12);
         if (owned && !p.cpu) EB.hintOnce(this, p, 'steer', matchMedia('(pointer:coarse)').matches ? 'Drag to steer' : 'Steer: mouse or A / D');
         if (owned && p.cpu) s.sim.ctrl = this.botCtrl(s.bot || this.botBall(p, s.standing));
@@ -373,6 +374,7 @@ class BowlEv extends TurnEv {
         s.crash = true; Audio2.clank(); Audio2.thud(); World.excite(0.6);
         const sp = Math.sqrt(b.vx * b.vx + b.vz * b.vz);
         EB.snd('impact', 0.4 + sp * 0.05); EB.shake(0.08 + sp * 0.02, 0.3); EB.hitstop(45);
+        if (this.ctx.isLocalHuman(p) && Math.abs(Math.abs(b.z - B.LZ) - 0.065) < 0.035) EB.slowmo(0.45, 0.6);   // a pocket hit: let it breathe
         EB.shards(BW.HEAD, 0.25, b.z, 10, [0xffffff, 0xd01818], { speed: 2.2, size: 0.018, dx: 2 });
         EB.dust(BW.HEAD + 0.2, 0.12, b.z, 4, 0xf0e6d0, { speed: 0.8, size: 0.25, life: 0.6, up: 0.4 });
       }
@@ -401,7 +403,7 @@ class BowlEv extends TurnEv {
       }
     } else if (s.ph === 'show') {
       World.camTo(V3(B.HEAD - 2.3, 1.5, B.LZ + 0.55), V3(B.HEAD + 0.35, 0.15, B.LZ), 2, 40);
-      ath.blendTo(s.mood > 0 ? POSES.cheer : s.mood < 0 ? POSES.sad : POSES.ready, dt, 3);
+      if (s.mood) EB.mood(ath, dt, s.mood > 0); else ath.blendTo(POSES.ready, dt, 3);
       if (s.t > 1.8 && !s.next) { s.next = true; this.afterBall(s); }
     }
     // spectators can arrive at 'show' without their own sim finishing (missed messages): the result is authoritative
@@ -416,15 +418,20 @@ class BowlEv extends TurnEv {
         this.hud = want;
         if (want === 'aim') EB.meter(this, { kind: 'needle', zones: [{ from: BW_POCKET - 0.07, to: BW_POCKET + 0.07, cls: 'good' }, { from: BW_POCKET - 0.025, to: BW_POCKET + 0.025, cls: 'perfect' }], label: 'Line', ticks: [0.5] });
         else if (want === 'pow') EB.meter(this, { kind: 'bar', zones: [{ from: 0, to: BW_PG[0], cls: 'cold' }, { from: BW_PG[0], to: BW_PG[1], cls: 'good' }, { from: BW_PP[0], to: BW_PP[1], cls: 'perfect' }, { from: BW_PG[1], to: 1, cls: 'bad' }], label: 'Power' });
-        else if (want === 'steer') EB.meter(this, { kind: 'needle', zones: [{ from: 0.47, to: 0.53, cls: 'ok' }], label: 'Steer', ticks: [0.25, 0.5, 0.75] });
+        else if (want === 'steer') { const z = []; [-0.065, 0.065].forEach(c => { const m = (c + BW_SR) / (2 * BW_SR); z.push({ from: m - 0.03 / (2 * BW_SR), to: m + 0.03 / (2 * BW_SR), cls: 'good' }, { from: m - 0.012 / (2 * BW_SR), to: m + 0.012 / (2 * BW_SR), cls: 'perfect' }); }); EB.meter(this, { kind: 'needle', zones: z, label: 'Pocket', ticks: [0.5] }); }
         else if (this.mtr) { this.mtr.destroy(); this.mtr = null; }
       }
       const M = this.mtr;
       if (want === 'aim' && M) { M.set(s.u); c.status(''); }
       else if (want === 'pow' && M) { M.set(s.u).value(Math.round(s.u * 100) + '%'); c.status(''); }
-      else if (want === 'steer' && M) { M.set((s.sim.steer + 1) / 2); c.status(''); }
+      else if (want === 'steer' && M) { M.set(clamp((this.arrival(s.sim) - BW.LZ + BW_SR) / (2 * BW_SR), 0, 1)); c.status(''); }
       else c.status(s.ph === 'show' && s.msg ? s.msg : '');
     }
+  }
+  /* where the ball will cross the head pin row if the steer stays as it is (drives the Pocket meter) */
+  arrival(sim) {
+    const b = sim.b, t = Math.max(0, BW.HEAD - b.x) / Math.max(1, b.vx), ts = Math.max(0, BW.HEAD - 0.25 - b.x) / Math.max(1, b.vx);
+    return b.z + b.vz * t + 0.5 * sim.steer * BW.STEER * ts * ts + (b.x > BW.XH ? 0.5 * sim.hook * t * t : 0);
   }
   showResult(s) {
     const m = s.res, after = m.mask.split('').map(Number);
@@ -436,7 +443,7 @@ class BowlEv extends TurnEv {
     const first = s.rolls.length === 1 || (s.last && (s.rolls[s.rolls.length - 2] === 10 || bowlNext(s.rolls.slice(0, -1), true) === 'full'));
     const left = after.reduce((a, b) => a + b, 0);
     let msg, cls = 'gold', mood = 1;
-    if (first && n === 10) { msg = 'Strike'; Audio2.cheer(1.4); World.excite(1); EB.flash('rgba(255,220,120,0.3)', 200); EB.shake(0.18, 0.3); }
+    if (first && n === 10) { msg = 'Strike'; Audio2.cheer(1.4); World.excite(1); EB.flash('rgba(255,220,120,0.3)', 200); EB.shake(0.18, 0.3); EB.fireworks(3, BW.HEAD, BW.LZ); }
     else if (!first && left === 0) { msg = 'Spare'; Audio2.cheer(1.0); World.excite(0.8); }
     else if (n === 0) { msg = s.sim && s.sim.b.gut ? 'Gutter' : 'Miss'; cls = 'red'; mood = -1; EB.snd('aww'); }
     else if (first && left >= 2 && this.split(after)) { msg = 'Split'; cls = 'red'; mood = 0; Audio2.ooh(); }
@@ -469,7 +476,7 @@ class BowlEv extends TurnEv {
   packState() { const s = this.st; if (!s || !this.ctx.isOwner(s.p) || !['aim', 'spin', 'swing'].includes(s.ph)) return {}; return { [s.p.id]: [BW_PH.indexOf(s.ph), +s.u.toFixed(3), +s.tz.toFixed(3)] }; }
   applyState(id, a) { const s = this.st; if (!s || s.p.id !== id || this.ctx.isOwner(s.p) || !['aim', 'spin', 'swing'].includes(s.ph)) return; const ph = BW_PH[a[0]]; if (['aim', 'spin', 'swing'].includes(ph)) { if (ph !== s.ph) s.t = 0; s.ph = ph; s.u = a[1]; if (ph !== 'aim') s.tz = a[2]; } }
   replay() { return false; }
-  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); this.trailFx.dispose(); if (this.ball.parent) this.ball.parent.remove(this.ball); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); removeEventListener('pointermove', this.onMove); removeEventListener('pointerdown', this.onDown); removeEventListener('pointerup', this.onUp); removeEventListener('pointercancel', this.onUp); }
+  dispose() { super.dispose(); if (this.mtr) this.mtr.destroy(); this.trailFx.dispose(); EB.free(this.objs); removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); removeEventListener('pointermove', this.onMove); removeEventListener('pointerdown', this.onDown); removeEventListener('pointerup', this.onUp); removeEventListener('pointercancel', this.onUp); }
 }
 
 EVENTS.bowling = { name: 'Bowling', icon: '🎳', desc: 'Lock your line, hit the power, steer the ball. 5 frames.', make: (p, s, c) => new BowlEv(p, s, c), order: 'desc', unit: 'pins', fmt: v => v + ' pins',

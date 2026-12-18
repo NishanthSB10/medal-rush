@@ -13,6 +13,8 @@
        Anim.celebratePose(kind, t)      'fist'|'arms'|'jump'|'wave'|'point'
        Anim.dejectedPose(kind, t)       'slump'|'head'|'knees'
      Each returns a pose (pass `out` to avoid allocations) for ath.blendTo(pose, dt, k).
+   - Pose keys added in athlete.js (default 0 = original rig): rootZ (hip forward shift, used by marks/set so
+     hands+feet stay planted) and twL/twR (upper-arm twist; lets hands reach the head, chest, bar...).
    - Math: Anim.ease.*, Anim.spring(state{x,v}, target, w, dt), Anim.seq(keys, u, out), Anim.blend(a, b, t, out, ease)
    ============================================================ */
 var Anim = (() => {
