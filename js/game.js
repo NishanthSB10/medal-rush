@@ -102,6 +102,17 @@ function show(id) {
   touchVis();
 }
 
+/* player cards: drop the key-hint row once that card shows a result (attempt done) so it never
+   crowds the mark; it comes back when the status turns into a live prompt again */
+const RESULT_RE = /\d+\.\d{2,3}\s*(m|s)\b|\d+\s*kg\b|\bfoul\b|no lift|good lift|too flat|\bdq\b|\bbalk\b|\bfall\b|winner|no mark|\bnm\b|\bmissed\b|\bcleared?\b|\bpts?\b|points|perfect round|\d+\s*\/\s*\d+$/i;
+const cardWatch = (() => {
+  let q = 0;
+  const run = () => { q = 0; document.querySelectorAll('#lanes .pc').forEach(c => { const st = c.querySelector('.st'); c.classList.toggle('done', !!(st && RESULT_RE.test(st.textContent || ''))); }); };
+  const mo = new MutationObserver(() => { if (!q) q = requestAnimationFrame(run); });
+  mo.observe($('lanes'), { childList: true, subtree: true, characterData: true });
+  return { run };
+})();
+
 /* ---------------- event context passed to events ---------------- */
 const ctx = {
   hud: HUD,
@@ -622,8 +633,9 @@ function inputLabel(kind, p) {
   const k = KEYSETS[ks]; return `<kbd>${kind === 'tap' ? k.lt : k.la}</kbd>`;
 }
 window.inputLabel = inputLabel;
-function setInput(kind) { if (G.input === kind) return; G.input = kind; document.body.dataset.input = kind; touchVis(); }
-document.body.dataset.input = G.input;
+const SKIP_TXT = { touch: 'Tap to skip ▶▶', pad: 'A to skip ▶▶', kb: 'Any key to skip ▶▶' };
+function setInput(kind) { if (G.input === kind) return; G.input = kind; document.body.dataset.input = kind; $('skipHint').textContent = SKIP_TXT[kind] || SKIP_TXT.kb; touchVis(); }
+document.body.dataset.input = G.input; $('skipHint').textContent = SKIP_TXT[G.input] || SKIP_TXT.kb;
 const held = new Set();   // keys currently held down (released on blur so nothing sticks)
 function route(code, down, e) {
   if (!G.ev) return false;

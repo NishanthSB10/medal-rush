@@ -70,6 +70,15 @@ window.FX = (() => {
 
   /* ---------- anchors: where on screen a player "lives" ---------- */
   const _v = window.THREE ? new THREE.Vector3() : null;
+  function cardOf(p) {
+    const lanes = p && doc.getElementById('lanes'); if (!lanes) return null;
+    for (const c of lanes.children) {
+      if (c.dataset && c.dataset.pid === p.id) return c.offsetParent !== null ? c : null;
+      const nm = c.querySelector && c.querySelector('.nm span');
+      if (nm && nm.textContent === p.name) return c.offsetParent !== null ? c : null;
+    }
+    return null;
+  }
   function anchor(p) {
     if (p) {
       const lanes = doc.getElementById('lanes');
@@ -187,10 +196,15 @@ window.FX = (() => {
     const id = p ? p.id : '_';
     let el = combos.get(id);
     if (!n || n < 2) { if (el) { el.classList.add('out'); setTimeout(() => el.remove(), 250); combos.delete(id); } return; }
-    if (!el || !el.isConnected) { el = doc.createElement('div'); el.className = 'fxc'; root().appendChild(el); combos.set(id, el); }
-    const a = anchor(p);
-    el.style.left = Math.max(60, Math.min(innerWidth - 60, a.x + (a.card ? 120 : 60))) + 'px'; el.style.top = (a.y - 26) + 'px';
-    el.className = 'fxc' + (n >= 10 ? ' hot' : n >= 5 ? ' warm' : '');
+    // a small badge pinned to the top edge of the player's card; without a card, a small pill near the player
+    const card = cardOf(p);
+    if (!el || !el.isConnected || (card && el.parentNode !== card) || (!card && el.parentNode !== root())) {
+      if (el) el.remove();
+      el = doc.createElement('div'); (card || root()).appendChild(el); combos.set(id, el);
+    }
+    if (card) { el.style.left = ''; el.style.top = ''; }
+    else { const a = anchor(p); el.style.left = Math.max(50, Math.min(innerWidth - 50, a.x)) + 'px'; el.style.top = Math.max(60, a.y - 6) + 'px'; }
+    el.className = 'fxc' + (card ? ' oncard' : '') + (n >= 10 ? ' hot' : n >= 5 ? ' warm' : '');
     el.innerHTML = `<b>${n}</b><span>COMBO</span>`;
     if (!reduced()) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }
     clearTimeout(el._t); el._t = setTimeout(() => combo(p, 0), 2200);

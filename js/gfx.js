@@ -205,3 +205,4 @@ World.atmospheres = ['day', 'golden', 'night'];
 World.setQuality = q => GFX.setQuality(q);
 World.setAtmos = (a, instant) => GFX.setAtmos(a, instant);
 World.replayLook = on => GFX.replay(on);
+window.World = World;
