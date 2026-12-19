@@ -1,6 +1,6 @@
 # Medal Rush: Track & Field Party
 
-A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and 18 events. There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN.
+A 3D browser athletics party game for playing with friends. It has a full stadium with an animated, reacting crowd, a 400 m track with lane lines and numbers, sun and shadows, and 19 events (including Kart Sprint, a 3-lap kart race on an infield circuit). There is no build step and no server: the game is plain HTML/JS using three.js r128 from a CDN.
 
 ## ▶ Play now
 
@@ -29,7 +29,7 @@ Also on GitHub Pages: [shibistephenk-1999.github.io/medal-rush](https://shibiste
 | **Speed Climbing** | Everyone races up a 15 m wall at once: tap in rhythm, press **ACTION** at each yellow hold or slip back down. |
 | **Bowling** | **TAP** locks your line, **ACTION** on the power meter (green = full, clean power), then steer the rolling ball with the **mouse**, **A / D** or the arrow keys (drag on a phone). 5 frames with real scoring: strikes and spares earn bonus pins. |
 
-Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day**, **Speed Day**, **Skills Day** and **Grand Games** (all 18). Or pick **Custom** and tap the events you want, in the order you want to play them. Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
+Programmes: **Classic Games** (the original 5), **Throws Day**, **Jumps Day**, **Speed Day**, **Skills Day**, **Festival Mix** and **Grand Games** (all 19). Or pick **Custom** and tap the events you want, in the order you want to play them. Each event awards 10-8-6-5-4-3-2-1 points, and the overall champions finish on the podium.
 
 Runners are locked in their own lanes. Every event ends with a medal ceremony on the podium (with confetti). Each device keeps leaderboards per event.
 
