@@ -5,7 +5,7 @@
    chicane, hairpin, infield 180, esses).
    Controls (2-button baseline): TAP = steer left, ACTION = steer right,
    both = powerslide; release in the gold for a mini-turbo.
-   Extras: P1 arrows / A-D + Space (drift), gamepad left stick,
+   Extras: P1 arrows / A-D + Space (drift), C (camera: chase / cockpit / bumper), gamepad left stick + Y (camera),
    touch drag or tilt.
    Same rules as the other races: the owner of a kart simulates it
    (local humans, and CPUs on the host) and streams its state; the
@@ -159,7 +159,9 @@ body.touchui #kMap{left:auto;bottom:auto;right:calc(64px + var(--sar));top:calc(
  box-shadow:0 8px 24px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.08);opacity:0;transition:opacity .25s;pointer-events:none}
 #kLights.on{opacity:1}#kLights i{width:22px;height:22px;border-radius:50%;background:#2a0d0d;box-shadow:inset 0 2px 4px rgba(0,0,0,.6)}
 #kLights i.r{background:radial-gradient(circle at 40% 35%,#ffb0a0,#ff2a1a 55%,#a00);box-shadow:0 0 14px #ff3020,0 0 4px #ff8060}
-#kTilt{position:absolute;right:calc(64px + var(--sar));top:calc(150px + var(--sat));pointer-events:auto;padding:6px 10px;border-radius:999px;font:800 11px/1 var(--fb);letter-spacing:1px;
+#kCam{position:absolute;right:calc(64px + var(--sar));top:calc(150px + var(--sat));pointer-events:auto;padding:6px 11px;border-radius:999px;font:800 11px/1 var(--fb);letter-spacing:1px;border:0;cursor:pointer;
+ background:rgba(6,14,36,.7);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}#kCam i{font-style:normal;opacity:.55;margin-right:4px}#kCam:hover{background:rgba(6,14,36,.88)}
+#kTilt{position:absolute;right:calc(64px + var(--sar));top:calc(184px + var(--sat));pointer-events:auto;padding:6px 10px;border-radius:999px;font:800 11px/1 var(--fb);letter-spacing:1px;
  background:rgba(6,14,36,.7);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}#kTilt.on{background:var(--gold);color:#111}
 .kc{min-width:150px!important;padding:6px 10px!important}.kc .kr{display:flex;gap:10px;align-items:baseline;font:800 13px/1.2 var(--fm);font-variant-numeric:tabular-nums}
 .kc .kr b{font:italic 900 20px/1 var(--fd);color:var(--gold)}.kc .kr span{color:var(--txt2);font-size:11px}
@@ -168,8 +170,8 @@ body.kartev #side{display:none}
 body.kartev #lanes{bottom:calc(10px + var(--sab))}
 @media (max-height:480px){#kHud{height:38px;top:calc(8px + var(--sat))}#kHud .kp b{font-size:24px;line-height:38px}#kHud .kp{min-width:50px}#kHud .kl b{font-size:16px}#kHud .kt b{font-size:13px}
  #kSpd .sp b{font-size:20px}#kSpd{bottom:calc(10px + var(--sab))}#kLights{top:calc(52px + var(--sat))}#kLights i{width:16px;height:16px}
- body.touchui #kMap{top:calc(54px + var(--sat));width:124px;height:66px}#kTilt{top:calc(126px + var(--sat))}}
-body.cinema #kHud,body.cinema #kMap,body.cinema #kSpd,body.cinema #kTilt{opacity:0}`;
+ body.touchui #kMap{top:calc(54px + var(--sat));width:124px;height:66px}#kCam{top:calc(126px + var(--sat))}#kTilt{top:calc(160px + var(--sat))}}
+body.cinema #kHud,body.cinema #kMap,body.cinema #kSpd,body.cinema #kTilt,body.cinema #kCam{opacity:0}`;
   document.head.appendChild(st);
 })();
 
@@ -246,6 +248,9 @@ const kfmtS = v => v == null || !isFinite(v) ? '-:--.--' : kfmt(v);
 const KPOSE = mkPose({ lean: -0.14, head: 0.12, thL: 1.42, thR: 1.42, knL: 0.12, knR: 0.12, anL: 0.2, anR: 0.2, abL: 0.13, abR: 0.13, shL: 0.45, shR: 0.45, saL: -0.1, saR: -0.1, elL: 1.0, elR: 1.0, wrL: 0.15, wrR: 0.15 });
 const KPOSE_WIN = mkPose({ lean: -0.2, head: 0.05, thL: 1.42, thR: 1.42, knL: 0.12, knR: 0.12, anL: 0.2, anR: 0.2, abL: 0.13, abR: 0.13, shL: 2.9, shR: 0.45, saL: 0.35, saR: -0.1, elL: 0.15, elR: 1.0, wrR: 0.15 });
 
+/* single-player camera views, cycled with C / the CAM button / gamepad Y */
+const KCAMS = ['chase', 'cockpit', 'hood'], KCAM_NAME = { chase: 'Chase', cockpit: 'Cockpit', hood: 'Bumper' };
+
 class KartEv {
   constructor(parts, seed, ctx) {
     this.key = 'kart'; this.parts = parts; this.ctx = ctx; this.rnd = mulberry(seed);
@@ -255,7 +260,8 @@ class KartEv {
     this.locals = parts.filter(p => ctx.isLocalHuman(p));
     this.me = this.locals.length === 1 ? this.locals[0] : null;
     this._v1 = new THREE.Vector3(); this._v2 = new THREE.Vector3(); this._m = new THREE.Matrix4(); this._mw = new THREE.Matrix4(); this._o = new THREE.Object3D(); this._o.rotation.order = 'YXZ'; this._ow = new THREE.Object3D();
-    this.cam = { p: new THREE.Vector3(), l: new THREE.Vector3(), yaw: 0, fov: 62, init: false, spot: -1, spotT: 0, tvL: new THREE.Vector3(), tvP: new THREE.Vector3(), tvFov: 40 };
+    this.cam = { p: new THREE.Vector3(), l: new THREE.Vector3(), yaw: 0, fov: 62, init: false, spot: -1, spotT: 0, tvL: new THREE.Vector3(), tvP: new THREE.Vector3(), tvFov: 40, fyaw: 0, fInit: false };
+    this.camMode = 'chase'; try { const m = localStorage.getItem('mr_kartcam'); if (KCAMS.includes(m)) this.camMode = m; } catch (e) { }
     this.ckT = new Float64Array(Math.ceil((KC.LAPS * this.T.L + 60) / 10) + 4).fill(-1);
     this.hidden = this.hideInfield();
     this.buildScenery();
@@ -643,6 +649,8 @@ class KartEv {
       this.dom.push(kh); this.hP = kh.querySelector('.kp b'); this.hL = kh.querySelector('.kl b'); this.hT = kh.querySelector('.kt b'); this.hB = kh.querySelector('.kt small'); this.hG = kh.querySelector('.kg');
       const sp = el('kSpd', 'div', `<div class="sp"><b>0</b><i>KM/H</i></div>`); this.dom.push(sp); this.hS = sp.querySelector('.sp b'); this.hSp = sp.querySelector('.sp');
       this.mt = Juice.meter('kmt', { kind: 'bar', parent: sp, label: 'Turbo', zones: this.mtZones() }); if (this.mt) { this.mt.show(false); sp.insertBefore(this.mt.el, sp.firstChild); }
+      const cb = el('kCam', 'button', ''); this.dom.push(cb); this.camBtn = cb; cb.title = 'Camera (C)'; this.camLabel();
+      cb.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.cycleCam(); });
       if (matchMedia('(pointer:coarse)').matches && window.DeviceOrientationEvent) {
         const b = el('kTilt', 'button', 'TILT'); this.dom.push(b); this.tiltBtn = b;
         b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.toggleTilt(); });
@@ -664,6 +672,15 @@ class KartEv {
     // touch buttons read as steering while the karts are out
     this._tLbl = ['tTap', 'tAct'].map((id, i) => { const b = document.getElementById(id), e = b && b.querySelector('b'); if (!e) return null; const old = e.innerHTML; e.innerHTML = i ? '▶' : '◀'; e.style.fontSize = '34px'; e.style.fontStyle = 'normal'; return [e, old]; });
   }
+  camLabel() { if (this.camBtn) this.camBtn.innerHTML = `<i>CAM</i> ${KCAM_NAME[this.camMode].toUpperCase()}`; }
+  cycleCam() {
+    if (!this.me || this.dead) return;
+    this.camMode = KCAMS[(KCAMS.indexOf(this.camMode) + 1) % KCAMS.length];
+    try { localStorage.setItem('mr_kartcam', this.camMode); } catch (e) { }
+    this.cam.init = false; this.cam.pInit = false; this.cam.fInit = false;
+    this.camLabel(); Juice.hint(KCAM_NAME[this.camMode] + ' view', 900); Juice.haptic && Juice.haptic(8);
+  }
+  hideHead(on) { const p = this.me; if (!p || this._hh === on) return; this._hh = on; p.ath.headG.visible = !on; }
   mtZones() { return [{ from: 0, to: KC.mtGood, cls: 'cold' }, { from: KC.mtGood, to: KC.mtP0, cls: 'good' }, { from: KC.mtP0, to: KC.mtP1, cls: 'perfect' }, { from: KC.mtP1, to: 1, cls: 'warn' }]; }
   toggleTilt() {
     const on = !this.tilt;
@@ -698,6 +715,7 @@ class KartEv {
     if (down && (Cine.active || Replay.active)) return false;
     const arrows = !this.locals.some(q => q.ks === 3);
     const k = p.k;
+    if (code === 'KeyC' && this.me) { if (down && !Cine.active && !Replay.active) this.cycleCam(); return true; }
     if (code === 'Space') { k.inp.D = !!down; if (down) this.press(p, 'D'); return true; }
     if (arrows && code === 'ArrowLeft') { k.inp.kL = !!down; if (down) this.press(p, 'L'); return true; }
     if (arrows && code === 'ArrowRight') { k.inp.kR = !!down; if (down) this.press(p, 'R'); return true; }
@@ -783,7 +801,7 @@ class KartEv {
     }
     const a = this.phase === 'intro' ? 1 : clamp(this.acc / KC.H, 0, 1);
     this.syncVisuals(a, dt); this.writeInstances(); this.stepFx(dt);
-    if (!Cine.active && !Replay.active) this.camera(dt);
+    if (!Cine.active && !Replay.active) this.camera(dt); else this.hideHead(false);
     this.hudUpdate(dt);
     this.audio();
     if (this.ctx.isHost() && !this.ended && this.phase === 'race') this.checkEnd();
@@ -797,6 +815,7 @@ class KartEv {
       if (on === 5) this.outAt = 1.2 + 4 * 0.9 + 0.9 + this.goDelay;
       this.parts.forEach(p => { if (p.kb && p.kb.jumpAt && p.kb.jumpAt === on && this.ctx.isOwner(p)) this.press(p, 'L'); });
       if (on === 3 && this.locals.length) Juice.hint('Launch on lights out', 1600);
+      if (on === 1 && this.me) { let seen = 1; try { seen = localStorage.getItem('mr_kartcamhint'); localStorage.setItem('mr_kartcamhint', '1'); } catch (e) { } if (!seen) Juice.hint(matchMedia('(pointer:coarse)').matches ? 'Tap CAM to change view' : 'C · change camera', 1100); }
     }
     if (this.lights === 5 && this.gridT >= this.outAt) {
       this.phase = 'race'; this.raceT = this.gridT - this.outAt; this.setLamps(0);
@@ -1174,6 +1193,8 @@ class KartEv {
     let focus = this.me;
     if (this.phase === 'intro') return;
     if (focus && focus.k.fin != null && this.raceT - focus.k.fin > 5) focus = null;
+    if (focus && this.camMode !== 'chase') { this.fpCam(focus, dt); return; }
+    this.hideHead(false);
     if (focus) {
       const k = focus.k, pr = this.proxies[focus.ki], x = pr.position.x, z = pr.position.z;
       const want = k.vh + k.slip * 0.35;
@@ -1214,6 +1235,35 @@ class KartEv {
     C.tvFov += (fovT - C.tvFov) * (1 - Math.exp(-2.5 * dt));
     this._v1.copy(C.tvP);
     World.setCam(this._v1, C.tvL, C.tvFov);
+  }
+  /* cockpit (driver's eyes, hands on the wheel) and bumper (low, just ahead of the nose) */
+  fpCam(focus, dt) {
+    const C = this.cam, k = focus.k, pr = this.proxies[focus.ki], yaw = pr.rotation.y;
+    const cockpit = this.camMode === 'cockpit';
+    // look slightly into the turn / the slide, smoothed so drifts feel like drifts
+    const want = yaw + k.steerVis * (cockpit ? 0.35 : 0.22) + k.slip * 0.25;
+    if (!C.fInit) { C.fyaw = want; C.fInit = true; C.fov = cockpit ? 72 : 66; }
+    C.fyaw += KT.wrapA(want - C.fyaw) * (1 - Math.exp(-10 * dt));
+    const fy = Math.sin(yaw), fz = Math.cos(yaw), lx = Math.sin(C.fyaw), lz = Math.cos(C.fyaw);
+    const sp01 = clamp(k.v / KC.vTop, 0, 1.4), rough = (k.kerb ? 0.012 : 0) + (k.grass ? 0.02 : 0);
+    const buzz = (Math.sin(this.t * 61) + Math.sin(this.t * 37.3)) * (0.0015 * sp01 + rough);
+    if (cockpit) {
+      this.hideHead(true);
+      const h = focus.ath.headG; h.updateWorldMatrix(true, false); h.getWorldPosition(this._v1);
+      // eyes sit a touch forward of the head centre; lean with the cornering load
+      const side = clamp(k.latA * 0.004, -0.05, 0.05);
+      this._v1.x += fy * 0.07 + fz * side; this._v1.z += fz * 0.07 - fy * side; this._v1.y += 0.06 + buzz;
+      this._v2.set(this._v1.x + lx * 12, this._v1.y - 1.05, this._v1.z + lz * 12);
+    } else {
+      this.hideHead(false);
+      const H = { f: 1.3, y: 0.42, d: 0.35 };     // just ahead of the nose, low: a bumper view
+      this._v1.set(pr.position.x + fy * H.f, pr.position.y + H.y + buzz, pr.position.z + fz * H.f);
+      this._v2.set(this._v1.x + lx * 14, this._v1.y - H.d, this._v1.z + lz * 14);
+    }
+    const fovT = (cockpit ? 72 : 66) + sp01 * 9 + (k.boostT > 0 ? 8 : 0);
+    C.fov += (fovT - C.fov) * (1 - Math.exp(-4 * dt));
+    C.p.copy(this._v1); C.l.copy(this._v2);
+    World.setCam(C.p, C.l, C.fov);
   }
   leadPack() { const live = this.parts.filter(p => p.k.fin == null); const L = (live.length ? live : this.parts).slice().sort((a, b) => b.k.dist - a.k.dist); return L.slice(0, Math.min(3, L.length)); }
   makeSpots() {
@@ -1318,6 +1368,7 @@ class KartEv {
       const ax = gp.axes && gp.axes.length ? gp.axes[0] : 0, k = p.k;
       if (Math.abs(ax) > 0.18) { k.inp.ax = clamp(-(ax - Math.sign(ax) * 0.18) / 0.72, -1, 1); k.inp.axOn = true; k._padAx = true; }
       else if (k._padAx) { k.inp.ax = 0; k.inp.axOn = false; k._padAx = false; }
+      if (p === this.me) { const y = !!(gp.buttons && gp.buttons[3] && gp.buttons[3].pressed); if (y && !this._padY) this.cycleCam(); this._padY = y; }
     }
   }
 
@@ -1393,6 +1444,7 @@ class KartEv {
     this.parts.forEach(p => {
       if (p._helmet) { p.ath.headG.remove(p._helmet); p._helmet.material.dispose(); p._helmet = null; }
       if (p._hair) p._hair.forEach(([m, v]) => m.visible = v);
+      p.ath.headG.visible = true;
       p.ath.g.rotation.set(0, 0, 0); p.ath.g.position.y = 0;
     });
     (this.dom || []).forEach(e => e.remove());
