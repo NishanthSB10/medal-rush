@@ -57,10 +57,12 @@ const KT = (() => {
     // reaching the stands, the inside of a tight corner, or the half-way line to another part of the circuit
     const bL = F(), bR = F(), MAXR = def.runoff || 5.2, KS = F();
     for (let i = 0; i < N; i++) { let m = 0; for (let k = -6; k <= 6; k++) if (Math.abs(K[w(i + k)]) > Math.abs(m)) m = K[w(i + k)]; KS[i] = m; }
-    const near = [];
+    const near = [], CELL = 24, grid = new Map(), gk = (cx, cz) => cx * 65536 + cz;   // spatial hash: O(N) instead of O(N^2)
+    for (let q = 0; q < N; q++) { const k = gk(Math.floor(X[q] / CELL), Math.floor(Z[q] / CELL)); let b = grid.get(k); if (!b) grid.set(k, b = []); b.push(q); }
     for (let i = 0; i < N; i++) {
-      near.length = 0;
-      for (let q = 0; q < N; q++) { const a = Math.abs(q - i), arc = Math.min(a, N - a) * ds; if (arc >= 30 && Math.abs(X[q] - X[i]) < 24 && Math.abs(Z[q] - Z[i]) < 24) near.push(q); }
+      near.length = 0; const cx = Math.floor(X[i] / CELL), cz = Math.floor(Z[i] / CELL);
+      for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) { const b = grid.get(gk(cx + ox, cz + oz)); if (b) for (const q of b) { const a = Math.abs(q - i), arc = Math.min(a, N - a) * ds; if (arc >= 30 && Math.abs(X[q] - X[i]) < 24 && Math.abs(Z[q] - Z[i]) < 24) near.push(q); } }
+      near.sort((p, q) => p - q);
       for (const sd of [1, -1]) {
         const nx = TZ[i] * sd, nz = -TX[i] * sd; let best = 0.6;
         for (let r = 0.6; r <= MAXR + 1e-6; r += 0.2) {
@@ -311,6 +313,7 @@ class KartEv {
     this.camMode = 'chase'; try { const m = localStorage.getItem('mr_kartcam'); if (KCAMS.includes(m)) this.camMode = m; } catch (e) { }
     this.ckT = new Float64Array(Math.ceil((this.laps * this.T.L + 60) / 10) + 4).fill(-1);
     this.hidden = this.hideInfield();
+    if (this.TD.nightDim) { World._.setVenueDim(this.TD.nightDim); GFX.refresh(); }
     this.buildScenery();
     this.buildKarts();
     this.setupGrid();
@@ -1494,6 +1497,7 @@ class KartEv {
   dispose() {
     this.dead = true;
     if (this.TD.dispose) try { this.TD.dispose(this); } catch (e) { }
+    if (this.TD.nightDim) { World._.setVenueDim(0); GFX.refresh(); }
     if (this.engines) this.engines.forEach(E => { try { E.e.stop(); } catch (e) { } });
     this.objs.forEach(o => Juice.release(o));
     if (this.helmetGeo) this.helmetGeo.dispose();

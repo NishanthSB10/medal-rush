@@ -1166,6 +1166,7 @@ const World = (() => {
   /* ---------- atmosphere application (values interpolated by gfx.js) ---------- */
   const shadowFocus = V(), lightSpace = new THREE.Matrix4(), _q = V(), _r = V(), _u = V();
   let shadowExt = 30, sunDirNow = SUN.clone(), fillDirNow = FILLD.clone();
+  let venueDim = 0;     // open kart venues: 0..1 how much the night key/hemi light is dimmed (no stadium floodlights there)
   function applyAtmos(P) {
     skyU.uTop.value.copy(P.skyTop); skyU.uMid.value.copy(P.skyMid); skyU.uHor.value.copy(P.skyHor);
     skyU.uSunDir.value.copy(P.sunDir); skyU.uSunCol.value.copy(P.sunCol).multiplyScalar(0.35); skyU.uSunDisc.value = P.sunDisc;
@@ -1173,6 +1174,7 @@ const World = (() => {
     sunDirNow.copy(P.keyDir).normalize(); fillDirNow.copy(P.fillDir).normalize();
     sun.color.copy(P.sunCol); sun.intensity = P.sunInt; fill.color.copy(P.fillCol); fill.intensity = P.fillInt;
     hemi.color.copy(P.hemiSky); hemi.groundColor.copy(P.hemiGnd); hemi.intensity = P.hemiInt;
+    if (venueDim) { const k = (P.night || 0) * venueDim; sun.intensity *= 1 - k * 0.8; fill.intensity *= 1 - k * 0.5; hemi.intensity *= 1 - k * 0.45; }
     scene.fog.color.copy(P.fog); scene.fog.near = P.fogNear; scene.fog.far = P.fogFar;
     groundU.uGrass.value.copy(P.grass); groundU.uApron.value.copy(P.apron);
     skylineU.uSil.value.copy(P.skyline); skylineU.uHaze.value.copy(P.fog); skylineU.uWin.value = P.night;
@@ -1263,7 +1265,7 @@ const World = (() => {
     renderer, scene, camera, ctex, update, render, camTo, camSnap, setCam, rig, excite, mexicanWave, drawScreen, snapPhoto, whiteFlash, warm, judgeLights, podium, conf, puff, crowdU,
     shake, dust, trail: (obj, color, w) => trails.add(obj, color, w), mats, surface, paintLine, STAND, fireworks: launchFireworks, release,
     get fx() { return !!post.composer; }, get time() { return t; }, get night() { return night.v; },
-    _: { renderer, scene, camera, post, sky, skyMat, sun, fill, hemi, texList, crowdMesh, crowdMax, flagMesh, flashPts, phonePts, cones, haloSprites, setBeams(on) { searchOn = on; searchMesh.visible = on && night.v > 0.05; }, applyAtmos, makeEnv, rig, setAniso(a) { anisoNow = a; texList.forEach(t => { if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }); }, resize, flash: () => flashV }
+    _: { setVenueDim(v) { venueDim = v || 0; }, renderer, scene, camera, post, sky, skyMat, sun, fill, hemi, texList, crowdMesh, crowdMax, flagMesh, flashPts, phonePts, cones, haloSprites, setBeams(on) { searchOn = on; searchMesh.visible = on && night.v > 0.05; }, applyAtmos, makeEnv, rig, setAniso(a) { anisoNow = a; texList.forEach(t => { if (t.anisotropy !== a) { t.anisotropy = a; t.needsUpdate = true; } }); }, resize, flash: () => flashV }
   };
 })();
 var World_adTex, World_crowdCount;

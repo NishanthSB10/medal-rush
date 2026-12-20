@@ -42,6 +42,13 @@ Track data `T` (from `KT.build`): `N` samples every `ds`≈1 m; `X,Z` centre, `T
 The core already draws: asphalt + edge lines, kerbs, start line + grid boxes, boost chevrons, tyre-wall barriers
 (pit wall where `pit`), reflectors, the start gantry + 5 lights, skid marks/smoke/sparks. You build everything else.
 
+## Lead updates (read these)
+- **Place your circuit away from the origin.** world.js has an analytic stadium-shadow term in every lit material that darkens
+  anything inside the (hidden) stadium bowl footprint, even on open venues. Desert sits at x≈+600. Put **Forest at x≈-650**
+  and **Marina at z≈+650** (offset all CP/FIN/scenery coordinates; sky, fog, shadows, intro and TV spots follow the camera).
+- **`nightDim: 0..1`** (optional def field): the core dims the key/fill/hemi light at night for your venue (0.5 is a good start),
+  so asphalt and ground don't look moonlit-bright; your own emissive lamps/windows then carry the night look.
+
 ## Targets
 - **Lap time:** a skilled driver (autopilot with drift) laps **60–75 s** ⇒ roughly 1.3–1.7 km depending on corners
   (karts top out at ~23.5 m/s / 85 km/h). CPU flying laps within ~10 % of that.

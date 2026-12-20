@@ -189,7 +189,7 @@ const GFX = (() => {
   const a0 = qs.get('atmos'); setAtmos(ATM[a0] ? a0 : (ATM[store.get('mr_atmos')] ? store.get('mr_atmos') : 'day'), true);
 
   return {
-    PRESETS, ATM, tick, replay, isPhone,
+    PRESETS, ATM, tick, replay, isPhone, refresh: () => pushAtmos(),
     get quality() { return cur; }, get atmos() { return atmos; }, get auto() { return auto; },
     setQuality(q) {
       if (q === 'auto') { store.set('mr_gfx', null); store.set('mr_gfx_auto', null); apply(detect()); return cur; }
