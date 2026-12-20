@@ -230,7 +230,7 @@ function onRes(m) {
   // table
   $('resTitle').textContent = E.name + ' - Results';
   $('photo').classList.toggle('hidden', !photo); $('photoCap').textContent = photo ? 'Photo finish at the line' : '';
-  const extra = key === 'sprint' || key === 'hurdles' ? 'Reaction' : key === 'lifting' ? 'Misses' : key === 'kart' ? 'Best lap' : 'Attempts';
+  const extra = key === 'sprint' || key === 'hurdles' ? 'Reaction' : key === 'lifting' ? 'Misses' : (E.kart) ? 'Best lap' : 'Attempts';
   // photo-finish ties: show thousandths when hundredths are equal
   const fmtV = r => { if (E.unit === 's' && m.rows.some(o => o !== r && o.val != null && o.val.toFixed(2) === r.val.toFixed(2))) return r.val.toFixed(3) + ' s'; return E.fmt(r.val); };
   $('resTable').innerHTML = `<tr><th></th><th>Athlete</th><th>${extra}</th><th style="text-align:right">Result</th><th style="text-align:right">Pts</th></tr>` + m.rows.map(r => {
@@ -497,7 +497,7 @@ const EV_SUB = { sprint: 'Tap in rhythm', hurdles: 'Run · jump the hurdles', lo
   triple: 'Hop · step · jump', highjump: 'Clear the rising bar', polevault: 'Plant the pole · fly', shot: 'Power · release angle', discus: 'Spin · release', hammer: 'Whirl · let go',
   archery: 'Draw · aim · wind', r200: 'Sprint the bend', r400: 'Pace your stamina', climb: 'Race up the wall', vault: 'Spring · twist · land', trap: 'Pull · track · shoot', bowling: 'Aim · power · spin',
   kart: 'Steer · slide · turbo' };
-const shortDesc = (d, k) => EV_SUB[k] || shortDesc0(d);
+const shortDesc = (d, k) => EV_SUB[k] || (EVENTS[k] && EVENTS[k].sub) || shortDesc0(d);
 const shortDesc0 = d => { d = String(d || ''); const i = d.search(/[.!](\s|$)/); return i > 0 && i < 70 ? d.slice(0, i) : d.length > 64 ? d.slice(0, 62).replace(/\s+\S*$/, '') + '…' : d; };
 function pickName(pick, cust) {
   if (pick === 'custom') { const c = (cust || G.custom).filter(k => EVENTS[k]); return c.length ? `Custom · ${c.length} event${c.length > 1 ? 's' : ''}` : 'Custom'; }
@@ -547,7 +547,7 @@ function markPick() {
 function howTo(k) {
   const E = EVENTS[k]; if (!E) return;
   const p = { ks: 0, owner: Net.myId };
-  const steps = (EV_SUB[k] || '').split(/\s*·\s*/).filter(Boolean);
+  const steps = (EV_SUB[k] || E.sub || '').split(/\s*·\s*/).filter(Boolean);
   $('howBody').innerHTML = `<div class="hi">${E.icon}</div><h2>${esc(E.name)}</h2>` +
     (steps.length > 1 ? `<div class="steps">${steps.map((t, i) => `<span><i>${i + 1}</i>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</span>`).join('')}</div>` : '') +
     `<p>${esc(E.desc)}</p><div class="keys">${inputLabel('tap', p)} <span>${esc((E.keys || [])[0] || 'Tap')}</span> ${inputLabel('act', p)} <span>${esc((E.keys || [])[1] || 'Action')}</span></div>`;

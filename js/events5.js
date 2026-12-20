@@ -14,19 +14,7 @@
 
 /* ---------------- track maths (pure, built once per page) ---------------- */
 const KT = (() => {
-  const HW = 4.6, DS = 1.0;
-  // centre-line control points in race direction (x, z); home straight along +x at z = 40
-  const CP = [
-    [-58, 40], [-30, 40], [-4, 40], [22, 40], [44, 40], [58, 39.6],
-    [74.5, 36], [88.6, 25.4], [96.6, 9.2], [97, -8.8], [89.6, -24.6], [76, -35.6], [60, -40],                      // east sweeper (~R40)
-    [42, -40.2], [26, -40.2], [17.5, -40.1], [11, -37], [5.5, -32.9], [-0.5, -32.5], [-6.5, -36], [-13, -40], [-26, -40.2], [-44, -40], // back straight + chicane
-    [-63, -39.6], [-70.5, -36.6], [-74.4, -29.5], [-71.8, -21.8], [-64, -17.6],                                     // hairpin
-    [-44, -17.4], [-30, -17.4],                                                                                     // infield straight
-    [-17, -17.6], [-5.6, -14.2], [1.6, -6.2], [2.2, 3.4], [-3.4, 11], [-14, 14.4],                                   // infield 180
-    [-25, 15.6], [-35, 10], [-46, 8], [-57, 11], [-65, 14.6],                                                       // esses
-    [-72.5, 15.8], [-81.6, 21.4], [-84.4, 28.6], [-81.6, 35.6], [-73.5, 39.6]                                       // west turn onto the straight
-  ];
-  const FIN = [10, 40];                       // start / finish line (sample 0)
+  const DS = 1.0;
   function cr(p0, p1, p2, p3, t, out) {     // centripetal Catmull-Rom
     const d = (a, b) => Math.pow(Math.hypot(b[0] - a[0], b[1] - a[1]), 0.5) || 1e-4;
     const t1 = d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3), u = t1 + (t2 - t1) * t;
@@ -37,9 +25,13 @@ const KT = (() => {
   }
   const dB = (x, z) => Math.hypot(Math.max(Math.abs(x) - 56, 0), z);   // distance from the stadium loop (LED wall at 52)
   const wrapA = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
-  let cache = null;
-  function build() {
-    if (cache) return cache;
+  const cacheM = {};
+  /* def: a circuit from KTRACKS — { id, CP:[[x,z]...] (race direction), FIN:[x,z], HW?, runoff?, bound?(x,z)->true if a
+     barrier may NOT reach there, pit?(x,z)->true on the pit straight, pitWall?(x,z,HW)->max left barrier offset or null } */
+  function build(def) {
+    def = def || KTRACKS.stadium;
+    if (cacheM[def.id]) return cacheM[def.id];
+    const CP = def.CP, FIN = def.FIN, HW = def.HW || 4.6;
     const n = CP.length, dense = [];
     for (let i = 0; i < n; i++) for (let k = 0; k < 60; k++) dense.push(cr(CP[(i - 1 + n) % n], CP[i], CP[(i + 1) % n], CP[(i + 2) % n], k / 60, [0, 0]));
     // rotate so that dense[0] is the start/finish line
@@ -63,7 +55,7 @@ const KT = (() => {
     for (let i = 0; i < N; i++) { let s = 0; for (let k = -3; k <= 3; k++) s += K0[w(i + k)]; K[i] = s / 7; }
     // barrier offsets per side (left = +d along NL = (TZ, -TX)): as wide as 5 m of run-off allows without
     // reaching the stands, the inside of a tight corner, or the half-way line to another part of the circuit
-    const bL = F(), bR = F(), MAXR = 5.2, KS = F();
+    const bL = F(), bR = F(), MAXR = def.runoff || 5.2, KS = F();
     for (let i = 0; i < N; i++) { let m = 0; for (let k = -6; k <= 6; k++) if (Math.abs(K[w(i + k)]) > Math.abs(m)) m = K[w(i + k)]; KS[i] = m; }
     const near = [];
     for (let i = 0; i < N; i++) {
@@ -73,7 +65,7 @@ const KT = (() => {
         const nx = TZ[i] * sd, nz = -TX[i] * sd; let best = 0.6;
         for (let r = 0.6; r <= MAXR + 1e-6; r += 0.2) {
           const Dd = HW + r, px = X[i] + nx * Dd, pz = Z[i] + nz * Dd;
-          if (dB(px, pz) > 49.4) break;
+          if (def.bound && def.bound(px, pz)) break;
           if (sd * KS[i] > 0 && Dd > 1 / Math.abs(KS[i]) - 1.5) break;
           let ok = true;
           for (const q of near) if (Math.hypot(px - X[q], pz - Z[q]) < Dd + 0.7) { ok = false; break; }
@@ -83,12 +75,12 @@ const KT = (() => {
       }
     }
     // pit wall: close concrete wall on the inside (left) of the main straight
-    for (let i = 0; i < N; i++) { const x = X[i], onSt = Z[i] > 38 && x > -58 && x < 50; if (onSt) bL[i] = Math.min(bL[i], HW + 1.3 + Math.max(0, (Math.abs(x + 4) - 46)) * 0.4); }
+    if (def.pitWall) for (let i = 0; i < N; i++) { const o = def.pitWall(X[i], Z[i], HW); if (o != null) bL[i] = Math.min(bL[i], o); }
     for (const B of [bL, bR]) {     // conservative smoothing: running min, then blur
       const m = F(); for (let i = 0; i < N; i++) { let v = 99; for (let k = -5; k <= 5; k++) v = Math.min(v, B[w(i + k)]); m[i] = v; }
       for (let i = 0; i < N; i++) { let s = 0; for (let k = -7; k <= 7; k++) s += m[w(i + k)]; B[i] = Math.min(B[i], s / 15); }
     }
-    const PIT = new Uint8Array(N); for (let i = 0; i < N; i++) PIT[i] = Z[i] > 38 && X[i] > -56 && X[i] < 48 ? 1 : 0;
+    const PIT = new Uint8Array(N); if (def.pit) for (let i = 0; i < N; i++) PIT[i] = def.pit(X[i], Z[i]) ? 1 : 0;
     // racing line: minimum-curvature elastic band inside the kerbs
     // (4th-order smoothing: minimises the bend of the line, so it runs outside-inside-outside)
     const LN = F(), lim = HW - 1.25, PX = F(), PZ = F();
@@ -108,11 +100,65 @@ const KT = (() => {
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (let i = 0; i < N; i++) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); z0 = Math.min(z0, Z[i]); z1 = Math.max(z1, Z[i]); }
     const near2 = (x, z) => { let b = 0, bd = 1e18; for (let i = 0; i < N; i++) { const d = (X[i] - x) ** 2 + (Z[i] - z) ** 2; if (d < bd) { bd = d; b = i; } } return b; };
-    cache = { N, L: tot, ds, HW, X, Z, TX, TZ, H, K, S, bL, bR, LN, KB, PIT, w, box: [x0, x1, z0, z1], near: near2 };
-    return cache;
+    return (cacheM[def.id] = { N, L: tot, ds, HW, X, Z, TX, TZ, H, K, S, bL, bR, LN, KB, PIT, w, box: [x0, x1, z0, z1], near: near2 });
   }
-  return { build, HW, dB, wrapA };
+  return { build, dB, wrapA };
 })();
+
+/* ---------------- circuits ----------------
+   Every circuit is its own event (EVENTS[def.key]) so menus, programmes, online picks and leaderboards just work.
+   A circuit file calls KTRACKS.add({...}) — see docs/KART_CIRCUITS.md for the full contract. */
+const KTRACKS = {
+  list: [],
+  add(def) {
+    def.laps = def.laps || 3; def.title = def.title || def.name.toUpperCase();
+    this[def.id] = def; if (!this.list.includes(def)) this.list.push(def);
+    if (this.ready) kartRegister(def);      // circuits loaded after events5.js register themselves at once
+    return def;
+  }
+};
+KTRACKS.add({
+  id: 'stadium', key: 'kart', name: 'Kart Sprint', title: 'KART SPRINT', venue: 'stadium', icon: '🏎️', laps: 3,
+  desc: 'Three laps. Hold both to powerslide, let go in the gold for a turbo.', sub: 'Steer · slide · turbo',
+  CP: [
+    [-58, 40], [-30, 40], [-4, 40], [22, 40], [44, 40], [58, 39.6],
+    [74.5, 36], [88.6, 25.4], [96.6, 9.2], [97, -8.8], [89.6, -24.6], [76, -35.6], [60, -40],                      // east sweeper (~R40)
+    [42, -40.2], [26, -40.2], [17.5, -40.1], [11, -37], [5.5, -32.9], [-0.5, -32.5], [-6.5, -36], [-13, -40], [-26, -40.2], [-44, -40], // back straight + chicane
+    [-63, -39.6], [-70.5, -36.6], [-74.4, -29.5], [-71.8, -21.8], [-64, -17.6],                                     // hairpin
+    [-44, -17.4], [-30, -17.4],                                                                                     // infield straight
+    [-17, -17.6], [-5.6, -14.2], [1.6, -6.2], [2.2, 3.4], [-3.4, 11], [-14, 14.4],                                   // infield 180
+    [-25, 15.6], [-35, 10], [-46, 8], [-57, 11], [-65, 14.6],                                                       // esses
+    [-72.5, 15.8], [-81.6, 21.4], [-84.4, 28.6], [-81.6, 35.6], [-73.5, 39.6]                                       // west turn onto the straight
+  ],
+  FIN: [10, 40],
+  bound: (x, z) => KT.dB(x, z) > 49.4,                                   // stay inside the stadium (LED wall at 52)
+  pit: (x, z) => z > 38 && x > -56 && x < 48,
+  pitWall: (x, z, HW) => z > 38 && x > -58 && x < 50 ? HW + 1.3 + Math.max(0, (Math.abs(x + 4) - 46)) * 0.4 : null,
+  strips: [[-40, 40], [34, -40.2]],
+  intro: { orbit: { cx: 6, cz: -2, rx: 122, rz: 88, y: 70 }, corners: [[2, -33], [-74.4, -29.5]] },
+  spots() {
+    const out = [];
+    for (let x = -50; x <= 50; x += 25) { out.push({ x, y: 9.5, z: 50.5 }); out.push({ x, y: 9.5, z: -50.5 }); }
+    for (const sx of [1, -1]) for (const a of [-0.9, 0, 0.9]) out.push({ x: sx * (56 + Math.cos(a) * 50.5), y: 9.5, z: Math.sin(a) * 50.5 });
+    out.push({ x: 0, y: 16, z: 0 });
+    return out;
+  },
+  pitProps(ev, pit, box, T) {          // pit lane strip + garages behind the pit wall
+    const HW = T.HW, M = c => new THREE.MeshStandardMaterial({ color: c });
+    const cols = [0xd62828, 0x1d4ed8, 0x16a34a, 0xf59e0b, 0x9333ea];
+    const zw = 40 - (HW + 1.3);
+    box(pit, 92, 0.03, 4.2, 0x34373d, -10, 0.015, zw - 2.6);
+    for (let g = 0; g < 5; g++) {
+      const gx = -54 + g * 6.4;
+      box(pit, 6.0, 3.0, 5.2, 0xe4e6ea, gx, 1.5, zw - 7.6);
+      box(pit, 6.3, 0.25, 6.4, 0x1c1f25, gx, 3.1, zw - 7.2);
+      box(pit, 4.6, 2.4, 0.06, cols[g], gx, 1.25, zw - 4.98);
+      box(pit, 4.6, 0.3, 0.07, 0x111111, gx, 2.6, zw - 4.97);
+      for (let k = 0; k < 3; k++) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.24, 12), M(0x15161a)); t.position.set(gx + 2.0, 0.12 + k * 0.25, zw - 4.2); pit.add(t); }
+      box(pit, 0.6, 0.9, 0.45, cols[(g + 2) % 5], gx - 2.1, 0.45, zw - 4.3);
+    }
+  }
+});
 
 /* ---------------- tuning ---------------- */
 const KC = {
@@ -252,9 +298,10 @@ const KPOSE_WIN = mkPose({ lean: -0.2, head: 0.05, thL: 1.42, thR: 1.42, knL: 0.
 const KCAMS = ['chase', 'cockpit', 'hood'], KCAM_NAME = { chase: 'Chase', cockpit: 'Cockpit', hood: 'Bumper' };
 
 class KartEv {
-  constructor(parts, seed, ctx) {
-    this.key = 'kart'; this.parts = parts; this.ctx = ctx; this.rnd = mulberry(seed);
-    this.T = KT.build();
+  constructor(parts, seed, ctx, def) {
+    this.TD = def || KTRACKS.stadium; this.laps = this.TD.laps;
+    this.key = this.TD.key; this.parts = parts; this.ctx = ctx; this.rnd = mulberry(seed);
+    this.T = KT.build(this.TD);
     this.phase = 'intro'; this.t = 0; this.acc = 0; this.raceT = 0; this.gridT = 0; this.lights = 0; this.outAt = 99; this.goDelay = 1;
     this.objs = []; this.dead = false; this.ended = false; this.leadFinT = null; this.photoOK = false; this.recT = 0;
     this.locals = parts.filter(p => ctx.isLocalHuman(p));
@@ -262,7 +309,7 @@ class KartEv {
     this._v1 = new THREE.Vector3(); this._v2 = new THREE.Vector3(); this._m = new THREE.Matrix4(); this._mw = new THREE.Matrix4(); this._o = new THREE.Object3D(); this._o.rotation.order = 'YXZ'; this._ow = new THREE.Object3D();
     this.cam = { p: new THREE.Vector3(), l: new THREE.Vector3(), yaw: 0, fov: 62, init: false, spot: -1, spotT: 0, tvL: new THREE.Vector3(), tvP: new THREE.Vector3(), tvFov: 40, fyaw: 0, fInit: false };
     this.camMode = 'chase'; try { const m = localStorage.getItem('mr_kartcam'); if (KCAMS.includes(m)) this.camMode = m; } catch (e) { }
-    this.ckT = new Float64Array(Math.ceil((KC.LAPS * this.T.L + 60) / 10) + 4).fill(-1);
+    this.ckT = new Float64Array(Math.ceil((this.laps * this.T.L + 60) / 10) + 4).fill(-1);
     this.hidden = this.hideInfield();
     this.buildScenery();
     this.buildKarts();
@@ -270,14 +317,15 @@ class KartEv {
     this.buildHud();
     this.rec = new Rec(parts.map(p => p.ath), this.proxies);
     this.onKeyDrag();
-    ctx.hud.title('KART SPRINT');
-    World.drawScreen('KART SPRINT', this.gridOrder.map((p, i) => [`P${i + 1}  ${p.name}`, p.cpu ? 'CPU' : '']), `${KC.LAPS} laps · ${Math.round(this.T.L)} m`);
+    ctx.hud.title(this.TD.title);
+    World.drawScreen(this.TD.title, this.gridOrder.map((p, i) => [`P${i + 1}  ${p.name}`, p.cpu ? 'CPU' : '']), `${this.laps} laps · ${Math.round(this.T.L)} m`);
     this.syncVisuals(1, 0); this.writeInstances();
     this.introCine();
   }
 
   /* ---------- the infield: hide the field-event props while the circuit is down ---------- */
   hideInfield() {
+    if (this.TD.venue !== 'stadium') return this.hideStadium();
     const out = [], B = new THREE.Box3(), keep = new Set(), v = new THREE.Vector3(), m = new THREE.Matrix4(), sz = new THREE.Vector3();
     this.parts.forEach(p => keep.add(p.ath.g)); if (window.G && G.athletes) G.athletes.forEach(a => keep.add(a.g));
     const inField = (b) => { for (const x of [b.min.x, b.max.x]) for (const z of [b.min.z, b.max.z]) if (KT.dB(x, z) > 51.5) return false; return true; };
@@ -295,6 +343,14 @@ class KartEv {
       if (sz.y < 0.25 && (o.isInstancedMesh || sz.x > 100 || sz.z > 100 || o.renderOrder > 0)) return;   // flat: only field markings / pits, never the oval or its paint
       o.visible = false; out.push(o);
     });
+    return out;
+  }
+
+  /* open venues: hide every stadium object (stands, crowd, pitch, ground, floodlight masts, halos); keep lights, sky, athletes */
+  hideStadium() {
+    const out = [], keep = new Set([World._.sky]);
+    this.parts.forEach(p => keep.add(p.ath.g)); if (window.G && G.athletes) G.athletes.forEach(a => keep.add(a.g));
+    World.scene.children.forEach(o => { if (!o.visible || keep.has(o) || o.isLight || (o.isObject3D && o.type === 'Object3D' && !o.children.length)) return; o.visible = false; out.push(o); });
     return out;
   }
 
@@ -351,7 +407,7 @@ class KartEv {
     this.boostTex = bTex;
     this.strips = [];
     const bp = [], bu = [], bi = [];
-    [[-40, 40], [34, -40.2]].forEach(([x, z]) => {
+    (this.TD.strips || this.autoStrips()).forEach(([x, z]) => {
       const i0 = T.near(x, z), d = clamp(T.LN[i0], -HW + 1.9, HW - 1.9), len = 7;
       this.strips.push({ s0: T.S[i0] - len / 2, s1: T.S[i0] + len / 2, d });
       for (let r = 0; r <= 7; r++) {
@@ -376,7 +432,7 @@ class KartEv {
       g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(fu * 0.36, 0, 2, h); g.fillRect(fu * 0.64 - 2, 0, 2, h);
       g.fillStyle = '#1d1f23'; g.fillRect(fu, 0, half - fu, h);
       const cg = g.createLinearGradient(half, 0, half + fu, 0); cg.addColorStop(0, '#9da2a8'); cg.addColorStop(1, '#d9dce0'); g.fillStyle = cg; g.fillRect(half, 0, fu, h);
-      for (let k = 0; k < 2; k++) { g.fillStyle = '#123a8c'; g.fillRect(half + fu * 0.18, k * 256 + 40, fu * 0.56, 176); g.save(); g.translate(half + fu * 0.46, k * 256 + 128); g.rotate(Math.PI / 2); g.fillStyle = '#ffd34d'; g.font = 'italic 900 26px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('KART SPRINT', 0, 0); g.restore(); }
+      for (let k = 0; k < 2; k++) { g.fillStyle = '#123a8c'; g.fillRect(half + fu * 0.18, k * 256 + 40, fu * 0.56, 176); g.save(); g.translate(half + fu * 0.46, k * 256 + 128); g.rotate(Math.PI / 2); g.fillStyle = '#ffd34d'; g.font = 'italic 900 26px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(this.TD.title, 0, 0); g.restore(); }
       for (let k = 0; k < 16; k++) { g.fillStyle = k % 2 ? '#f2f2f2' : '#d6262c'; g.fillRect(half + fu * 0.86, k * 32, fu * 0.14, 32); }
       g.fillStyle = '#eceef0'; g.fillRect(half + fu, 0, half - fu, h);
     });
@@ -412,27 +468,15 @@ class KartEv {
     box(gan, px * 2 + 0.7, 0.08, 0.66, 0xd62828, 0, 6.0, 0);
     box(gan, 4.0, 0.8, 0.36, 0x0d0f12, 0, 5.45, -0.1);
     box(gan, 0.12, 0.6, 0.12, 0x2b2f36, -1.6, 5.85, -0.1); box(gan, 0.12, 0.6, 0.12, 0x2b2f36, 1.6, 5.85, -0.1);
-    // pit lane strip + garages behind the pit wall
     const pit = new THREE.Group(); prop.add(pit);
-    const cols = [0xd62828, 0x1d4ed8, 0x16a34a, 0xf59e0b, 0x9333ea];
-    const zw = 40 - (HW + 1.3);
-    box(pit, 92, 0.03, 4.2, 0x34373d, -10, 0.015, zw - 2.6);
-    for (let g = 0; g < 5; g++) {
-      const gx = -54 + g * 6.4;
-      box(pit, 6.0, 3.0, 5.2, 0xe4e6ea, gx, 1.5, zw - 7.6);
-      box(pit, 6.3, 0.25, 6.4, 0x1c1f25, gx, 3.1, zw - 7.2);
-      box(pit, 4.6, 2.4, 0.06, cols[g], gx, 1.25, zw - 4.98);
-      box(pit, 4.6, 0.3, 0.07, 0x111111, gx, 2.6, zw - 4.97);
-      for (let k = 0; k < 3; k++) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.24, 12), M(0x15161a)); t.position.set(gx + 2.0, 0.12 + k * 0.25, zw - 4.2); pit.add(t); }
-      box(pit, 0.6, 0.9, 0.45, cols[(g + 2) % 5], gx - 2.1, 0.45, zw - 4.3);
-    }
+    if (this.TD.pitProps) this.TD.pitProps(this, pit, box, T);
     const baked = add(bakeMeshes([prop], World.scene)); baked.castShadow = true; baked.receiveShadow = true;
     prop.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); });
     // banner on the gantry (front + back)
     const sTex = World.ctex(512, 64, (g, w, h) => {
       g.fillStyle = '#0a1d4a'; g.fillRect(0, 0, w, h);
       for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) { g.fillStyle = (r + c) % 2 ? '#fff' : '#111'; g.fillRect(c * 10 + 6, r * 10 + 12, 10, 10); g.fillRect(w - 66 + c * 10, r * 10 + 12, 10, 10); }
-      g.fillStyle = '#ffd34d'; g.font = 'italic 900 40px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('KART SPRINT', w / 2, h / 2 + 2);
+      g.fillStyle = '#ffd34d'; g.font = 'italic 900 40px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(this.TD.title, w / 2, h / 2 + 2);
     });
     const bw = px * 2 + 0.7, bannerG = [];
     [-1, 1].forEach(sd => { const p = new THREE.PlaneGeometry(bw - 1.2, 0.62); if (sd < 0) p.rotateY(Math.PI); p.translate(0, 6.35, 0.31 * sd); bannerG.push(p); });
@@ -448,8 +492,15 @@ class KartEv {
       gan.updateMatrix(); this._m.multiplyMatrices(gan.matrix, o.matrix); lm.setMatrixAt(k, this._m); lm.setColorAt(k, c0);
     }
     add(lm);
+    // the venue itself (open circuits: ground, stands, trees, buildings ...)
+    if (this.TD.scenery) this.TD.scenery(this, { T, add, box, KG, Y, HW, tp: (s, d, y) => this.tp(s, d, y), gantry: gan });
     // tyre smoke / skid marks / sparks pools
     this.buildFxPools();
+  }
+  autoStrips() {
+    const T = this.T, st = new Uint8Array(T.N); for (let i = 0; i < T.N; i++) st[i] = T.KB[i] ? 0 : 1;
+    return this.runs(st).map(([a, b]) => [a, b, b - a]).filter(r => r[2] > 40).sort((p, q) => q[2] - p[2]).slice(0, this.TD.nStrips || 3)
+      .map(([a, b]) => { const i = T.w(Math.round(a + (b - a) * 0.45)); return [T.X[i], T.Z[i]]; });
   }
   /* contiguous runs of 1s in a circular mask: [[a, b], ...] (b inclusive, may exceed N for a wrapped run) */
   runs(mask) {
@@ -645,7 +696,7 @@ class KartEv {
     document.body.classList.add('kartev'); if (this.me) document.body.classList.add('k1');
     this.dom = [];
     if (this.me) {
-      const kh = el('kHud', 'div', `<div class="kp"><b>-</b><i>/${this.parts.length}</i></div><div class="kl"><span>LAP</span><b>1/${KC.LAPS}</b></div><div class="kt"><span class="kg"></span><b>0:00.00</b><small></small></div>`);
+      const kh = el('kHud', 'div', `<div class="kp"><b>-</b><i>/${this.parts.length}</i></div><div class="kl"><span>LAP</span><b>1/${this.laps}</b></div><div class="kt"><span class="kg"></span><b>0:00.00</b><small></small></div>`);
       this.dom.push(kh); this.hP = kh.querySelector('.kp b'); this.hL = kh.querySelector('.kl b'); this.hT = kh.querySelector('.kt b'); this.hB = kh.querySelector('.kt small'); this.hG = kh.querySelector('.kg');
       const sp = el('kSpd', 'div', `<div class="sp"><b>0</b><i>KM/H</i></div>`); this.dom.push(sp); this.hS = sp.querySelector('.sp b'); this.hSp = sp.querySelector('.sp');
       this.mt = Juice.meter('kmt', { kind: 'bar', parent: sp, label: 'Turbo', zones: this.mtZones() }); if (this.mt) { this.mt.show(false); sp.insertBefore(this.mt.el, sp.firstChild); }
@@ -659,7 +710,7 @@ class KartEv {
       this.cards = new Map();
       this.locals.forEach(p => {
         const c = document.createElement('div'); c.className = 'pc kc'; c.dataset.pid = p.id; c.style.borderTopColor = hex(p.color);
-        c.innerHTML = `<div class="nm"><span>${esc(p.name)}</span><span class="sp"></span></div><div class="kr"><b>P-</b><span>LAP 1/${KC.LAPS}</span><span class="v">0 km/h</span></div><div class="k">${this.ctx.keyName(p, 'tap')} ◀ ▶ ${this.ctx.keyName(p, 'act')}</div>`;
+        c.innerHTML = `<div class="nm"><span>${esc(p.name)}</span><span class="sp"></span></div><div class="kr"><b>P-</b><span>LAP 1/${this.laps}</span><span class="v">0 km/h</span></div><div class="k">${this.ctx.keyName(p, 'tap')} ◀ ▶ ${this.ctx.keyName(p, 'act')}</div>`;
         document.getElementById('lanes').appendChild(c);
         const h = { el: c, pos: c.querySelector('.kr b'), lap: c.querySelector('.kr span'), v: c.querySelector('.kr .v'), mt: Juice.meter('kmt_' + p.id, { kind: 'bar', parent: c, label: 'Turbo', zones: this.mtZones() }) };
         if (h.mt) h.mt.show(false); this.cards.set(p.id, h);
@@ -739,14 +790,18 @@ class KartEv {
 
   /* ---------- intro flyover (skippable) ---------- */
   introCine() {
-    const T = this.T, E = EVENTS.kart, ctx = this.ctx;
-    const sH = T.S[T.near(-74.4, -29.5)], sC = T.S[T.near(2, -33)];
+    const T = this.T, E = EVENTS[this.key], ctx = this.ctx;
+    const IN = this.TD.intro || {}, [x0, x1, z0, z1] = T.box, ext = Math.max(x1 - x0, z1 - z0);
+    const OR = IN.orbit || { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, rx: (x1 - x0) * 0.62 + 40, rz: (z1 - z0) * 0.62 + 40, y: ext * 0.38 + 30 };
+    let sC, sH;
+    if (IN.corners) { sC = T.S[T.near(IN.corners[0][0], IN.corners[0][1])]; sH = T.S[T.near(IN.corners[1][0], IN.corners[1][1])]; }
+    else { const o = []; for (let i = 0; i < T.N; i += 4) o.push(i); o.sort((a, b) => Math.abs(T.K[b]) - Math.abs(T.K[a])); const a = o[0], b = o.find(i => Math.min(Math.abs(i - a), T.N - Math.abs(i - a)) > T.N * 0.25) || o[1]; sC = T.S[a]; sH = T.S[b]; }
     const at = (s) => { const i = T.w(Math.round(s / T.ds)); return i; };
     const lineP = (s, y, out) => { const i = at(s), d = T.LN[i]; out.set(T.X[i] + T.TZ[i] * d, y, T.Z[i] - T.TX[i] * d); return out; };
     const g0 = this.tp(0, 0, 0), gb = this.tp(T.L - 26, -6.5, 2.4);
     const shots = [
-      { d: 3.6, fov: [54, 46], cam: u => { const a = 2.45 + u * 0.85; return { p: V3(6 + Math.cos(a) * 122, 70 - u * 22, Math.sin(a) * 88), l: V3(6, 0, -2) }; },
-        on: () => { TV.title(E.icon, 'KART SPRINT', eventSub(), 3400); Audio2.cheer(0.6); World.excite(0.5); } },
+      { d: 3.6, fov: [54, 46], cam: u => { const a = 2.45 + u * 0.85; return { p: V3(OR.cx + Math.cos(a) * OR.rx, OR.y - u * OR.y * 0.3, OR.cz + Math.sin(a) * OR.rz), l: V3(OR.cx, 0, OR.cz) }; },
+        on: () => { TV.title(E.icon, this.TD.title, eventSub(), 3400); Audio2.cheer(0.6); World.excite(0.5); } },
       { d: 2.9, fov: 58, linear: true, cam: u => { const s = sC - 34 + u * 46; return { p: lineP(s, 1.15, V3()), l: lineP(s + 13, 0.5, V3()) }; } },
       { d: 3.0, fov: 56, linear: true, cam: u => { const s = sH - 30 + u * 44; return { p: lineP(s, 1.3, V3()), l: lineP(s + 12, 0.6, V3()) }; } },
       { d: 2.6, fov: [36, 30], p0: this.tp(-7, 3.2, 1.2), p1: this.tp(-5, 2.4, 1.6), l0: V3(g0.x, 5.4, g0.z), l1: V3(g0.x, 5.5, g0.z) }
@@ -758,7 +813,7 @@ class KartEv {
         on: () => TV.lower(pFlag(p), p.name, `Grid P${slot + 1} · ${pCode(p)} · ${pTag(p)}`) });
     });
     shots.push({ d: 3.4, fov: [46, 42], p0: gb, p1: this.tp(T.L - 22, -5.5, 2.0), l0: this.tp(T.L - 6, 0.5, 0.6), l1: this.tp(T.L - 4, 0.8, 0.6),
-      on: () => { TV.hideLower(); TV.table(E.icon, 'KART SPRINT', `Grid · ${KC.LAPS} laps · ${Math.round(T.L)} m`, [{ h: 'GRID', cls: 'num' }], this.gridOrder.map((p, i) => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [i + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
+      on: () => { TV.hideLower(); TV.table(E.icon, this.TD.title, `Grid · ${this.laps} laps · ${Math.round(T.L)} m`, [{ h: 'GRID', cls: 'num' }], this.gridOrder.map((p, i) => ({ name: p.name, flag: pFlag(p), code: pCode(p), cells: [i + 1], me: ctx.isLocalHuman(p), tags: pTags(p) })), { ms: 3500 }); } });
     Cine.play(shots, () => { TV.hideBanner(); if (ctx.isHost()) this.hostGo(); });
   }
   hostGo() { if (this.dead || this.phase !== 'intro') return; this.ctx.send({ t: 'go', d: +(0.5 + this.rnd() * 1.3).toFixed(2) }); }
@@ -771,7 +826,7 @@ class KartEv {
       this.startEngines(); World.excite(0.25);
     } else if (m.t === 'done') {
       const p = this.part(m.pid); if (!p) return;
-      if (!this.ctx.isOwner(p) && p.k.fin == null) { p.k.fin = m.time; p.k.best = m.best; p.k.cross = KC.LAPS; this.onFinishSeen(p); }
+      if (!this.ctx.isOwner(p) && p.k.fin == null) { p.k.fin = m.time; p.k.best = m.best; p.k.cross = this.laps; this.onFinishSeen(p); }
       if (this.ctx.isHost()) this.checkEnd();
     }
   }
@@ -790,6 +845,7 @@ class KartEv {
     if (this.dead) return;
     this.t += dt;
     this.pollPads();
+    if (this.TD.update) try { this.TD.update(this, dt); } catch (e) { console.error(e); }
     if (this.phase === 'grid') this.updateLights(dt);
     if (this.phase !== 'intro') {
       this.acc += dt; let n = 0;
@@ -1031,10 +1087,10 @@ class KartEv {
     const lt = tc - (k.lapT0 != null ? k.lapT0 : 0); k.lapT0 = tc; k.laps.push(lt); k.lastLap = lt;
     const pb = k.best == null || lt < k.best; if (pb) k.best = lt;
     const fastest = this.parts.every(q => q === p || q.k.best == null || lt <= q.k.best);
-    if (k.cross >= KC.LAPS) { this.finish(p, k, tc); return; }
+    if (k.cross >= this.laps) { this.finish(p, k, tc); return; }
     if (local) {
       if (fastest && k.laps.length >= 1) Juice.pop('BEST LAP ' + kfmt(lt), 'green', 1500);
-      if (k.cross === KC.LAPS - 1) { if (this.me === p || this.locals.length > 1) setTimeout(() => !this.dead && Juice.pop('FINAL LAP', 'gold', 1500), fastest ? 900 : 0); Audio2.sting && Audio2.sting(); World.excite(0.7); Audio2.swell && Audio2.swell(1.5, 0.25); }
+      if (k.cross === this.laps - 1) { if (this.me === p || this.locals.length > 1) setTimeout(() => !this.dead && Juice.pop('FINAL LAP', 'gold', 1500), fastest ? 900 : 0); Audio2.sting && Audio2.sting(); World.excite(0.7); Audio2.swell && Audio2.swell(1.5, 0.25); }
       else { setTimeout(() => !this.dead && Juice.pop('LAP ' + (k.cross + 1), 'blue', 1200), fastest ? 900 : 0); Audio2.sting && Audio2.sting(); }
     }
   }
@@ -1184,7 +1240,7 @@ class KartEv {
     }
     if (this.needPhoto) { this.needPhoto = false; try { this.snapPhoto(); this.photoOK = true; } catch (e) { } }
     // the big screens carry the live order
-    if (this.phase === 'race' && this.t - (this._scrT || 0) > 4) { this._scrT = this.t; const o = this.parts.slice().sort((a, b) => a.k.place - b.k.place); World.drawScreen('KART SPRINT', o.map(p => [`P${p.k.place}  ${p.name}`, p.k.fin != null ? kfmt(p.k.fin) : p.k.place === 1 ? 'LAP ' + clamp(p.k.cross + 1, 1, KC.LAPS) : '+' + p.k.gap.toFixed(1), p.k.place === 1 ? '#ffd34d' : '#fff']), 'Live'); }
+    if (this.phase === 'race' && this.t - (this._scrT || 0) > 4) { this._scrT = this.t; const o = this.parts.slice().sort((a, b) => a.k.place - b.k.place); World.drawScreen(this.TD.title, o.map(p => [`P${p.k.place}  ${p.name}`, p.k.fin != null ? kfmt(p.k.fin) : p.k.place === 1 ? 'LAP ' + clamp(p.k.cross + 1, 1, this.laps) : '+' + p.k.gap.toFixed(1), p.k.place === 1 ? '#ffd34d' : '#fff']), 'Live'); }
   }
 
   /* ---------- cameras ---------- */
@@ -1267,10 +1323,10 @@ class KartEv {
   }
   leadPack() { const live = this.parts.filter(p => p.k.fin == null); const L = (live.length ? live : this.parts).slice().sort((a, b) => b.k.dist - a.k.dist); return L.slice(0, Math.min(3, L.length)); }
   makeSpots() {
-    const out = [];
-    for (let x = -50; x <= 50; x += 25) { out.push({ x, y: 9.5, z: 50.5 }); out.push({ x, y: 9.5, z: -50.5 }); }
-    for (const sx of [1, -1]) for (const a of [-0.9, 0, 0.9]) out.push({ x: sx * (56 + Math.cos(a) * 50.5), y: 9.5, z: Math.sin(a) * 50.5 });
-    out.push({ x: 0, y: 16, z: 0 });
+    if (this.TD.spots) return this.TD.spots(this.T);
+    // open venue: camera towers just outside the barriers every ~55 m, alternating sides
+    const T = this.T, out = []; let sd = 1;
+    for (let i = 0; i < T.N; i += Math.round(55 / T.ds)) { const B = sd > 0 ? T.bL : T.bR, d = sd * (B[i] + 4.5); out.push({ x: T.X[i] + T.TZ[i] * d, y: 7.5, z: T.Z[i] - T.TX[i] * d }); sd = -sd; }
     return out;
   }
 
@@ -1284,11 +1340,11 @@ class KartEv {
       order.forEach((p, i) => { p.k.place = i + 1; });
       const lead = order[0];
       order.forEach(p => { const k = p.k; if (k.fin != null) { k.gap = lead.k.fin != null ? k.fin - lead.k.fin : 0; return; } const ci = Math.floor((k.dist + 40) / 10); k.gap = ci >= 0 && ci < this.ckT.length && this.ckT[ci] >= 0 ? Math.max(0, this.raceT - this.ckT[ci]) : 0; });
-      if (this.phase === 'race' || this.phase === 'over') this.ctx.hud.side(order.map((p, i) => ({ color: p.color, name: p.name, val: p.k.fin != null ? kfmt(p.k.fin) : i === 0 ? 'L' + clamp(p.k.cross + 1, 1, KC.LAPS) : '+' + p.k.gap.toFixed(1), act: p === this.me })));
+      if (this.phase === 'race' || this.phase === 'over') this.ctx.hud.side(order.map((p, i) => ({ color: p.color, name: p.name, val: p.k.fin != null ? kfmt(p.k.fin) : i === 0 ? 'L' + clamp(p.k.cross + 1, 1, this.laps) : '+' + p.k.gap.toFixed(1), act: p === this.me })));
       // a blanket finish involving a local driver: a moment of slow motion at the line
       if (!this.slowDone && !Net.online && this.phase === 'race' && order.length > 1) {
-        const a = order[0].k, b = order[1].k, toLine = KC.LAPS * T.L - a.dist;
-        if (a.fin == null && a.cross === KC.LAPS - 1 && toLine < 22 && toLine > 2 && a.dist - b.dist < 6 && (this.ctx.isLocalHuman(order[0]) || this.ctx.isLocalHuman(order[1]))) { this.slowDone = true; Juice.slowmo(0.35, 1.3); World.excite(1); Audio2.swell && Audio2.swell(1.2, 0.3); }
+        const a = order[0].k, b = order[1].k, toLine = this.laps * T.L - a.dist;
+        if (a.fin == null && a.cross === this.laps - 1 && toLine < 22 && toLine > 2 && a.dist - b.dist < 6 && (this.ctx.isLocalHuman(order[0]) || this.ctx.isLocalHuman(order[1]))) { this.slowDone = true; Juice.slowmo(0.35, 1.3); World.excite(1); Audio2.swell && Audio2.swell(1.2, 0.3); }
       }
       this.tvList = this.locals.length > 1 && this.locals.some(q => q.k.fin == null) ? this.locals.filter(q => q.k.fin == null) : order.filter(q => q.k.fin == null).slice(0, 3);
       if (!this.tvList.length) this.tvList = order.slice(0, 3);
@@ -1303,7 +1359,7 @@ class KartEv {
       if (this.hS.textContent !== sp) this.hS.textContent = sp;
       const bo = k.boostT > 0; if (bo !== this._bo) { this._bo = bo; this.hSp.classList.toggle('boost', bo); }
       const ps = k.place + ''; if (this.hP.textContent !== ps) this.hP.textContent = ps;
-      const lp = clamp(k.cross + 1, 1, KC.LAPS) + '/' + KC.LAPS; if (this.hL.textContent !== lp) this.hL.textContent = lp;
+      const lp = clamp(k.cross + 1, 1, this.laps) + '/' + this.laps; if (this.hL.textContent !== lp) this.hL.textContent = lp;
       const lt = k.fin != null ? kfmt(k.fin) : this.phase === 'race' ? kfmt(this.raceT - (k.lapT0 != null && k.cross >= 0 ? k.lapT0 : 0)) : '0:00.00';
       if (this.hT.textContent !== lt) this.hT.textContent = lt;
       const bt = k.best != null ? 'BEST ' + kfmt(k.best) : ''; if (this.hB.textContent !== bt) this.hB.textContent = bt;
@@ -1317,7 +1373,7 @@ class KartEv {
       this.cards.forEach((c, id) => {
         const q = this.part(id), k = q.k;
         const s1 = 'P' + k.place; if (c.pos.textContent !== s1) c.pos.textContent = s1;
-        const s2 = k.fin != null ? kfmt(k.fin) : 'LAP ' + clamp(k.cross + 1, 1, KC.LAPS) + '/' + KC.LAPS; if (c.lap.textContent !== s2) c.lap.textContent = s2;
+        const s2 = k.fin != null ? kfmt(k.fin) : 'LAP ' + clamp(k.cross + 1, 1, this.laps) + '/' + this.laps; if (c.lap.textContent !== s2) c.lap.textContent = s2;
         const s3 = Math.round(k.v * 3.6) + ' km/h'; if (c.v.textContent !== s3) c.v.textContent = s3;
         if (c.mt) { if (k.drift) { c.mt.show(true); c.mt.set(Math.min(1, k.charge)); } else c.mt.show(false); }
         if (k.ww > 0.7 && k.fin == null) ww = true;
@@ -1383,7 +1439,7 @@ class KartEv {
     // anyone still racing gets a projected time from their pace (keeps the order on track)
     const live = this.parts.filter(p => p.k.fin == null).sort((a, b) => b.k.dist - a.k.dist);
     let floor = Math.max(this.raceT, ...this.parts.filter(p => p.k.fin != null).map(p => p.k.fin));
-    live.forEach(p => { const k = p.k, rem = Math.max(0, KC.LAPS * this.T.L - k.dist), pace = Math.max(8, (k.dist + 30) / Math.max(1, this.raceT)); let est = this.raceT + rem / pace; est = Math.max(est, floor + 0.05); floor = est; k.est = est; });
+    live.forEach(p => { const k = p.k, rem = Math.max(0, this.laps * this.T.L - k.dist), pace = Math.max(8, (k.dist + 30) / Math.max(1, this.raceT)); let est = this.raceT + rem / pace; est = Math.max(est, floor + 0.05); floor = est; k.est = est; });
     setTimeout(() => {
       if (this.dead) return;
       const rows = this.parts.map(p => ({ pid: p.id, val: +(p.k.fin != null ? p.k.fin : p.k.est).toFixed(3), att: p.k.best != null ? kfmt(p.k.best) : '-', note: '' }));
@@ -1437,6 +1493,7 @@ class KartEv {
 
   dispose() {
     this.dead = true;
+    if (this.TD.dispose) try { this.TD.dispose(this); } catch (e) { }
     if (this.engines) this.engines.forEach(E => { try { E.e.stop(); } catch (e) { } });
     this.objs.forEach(o => Juice.release(o));
     if (this.helmetGeo) this.helmetGeo.dispose();
@@ -1459,10 +1516,15 @@ class KartEv {
 }
 
 /* ---------- registry + programmes ---------- */
-EVENTS.kart = {
-  name: 'Kart Sprint', icon: '🏎️', desc: 'Three laps. Hold both to powerslide, let go in the gold for a turbo.',
-  make: (p, s, c) => new KartEv(p, s, c), order: 'asc', unit: 'time', fmt: kfmt, keys: ['Left', 'Right'],
-  tv: { cols: [{ h: 'BEST LAP', cls: 'num', w: 70 }, { h: 'TIME', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }], cells: r => [r.att || '', r.val != null ? kfmt(r.val) : r.note, r.pts || 0] }
-};
+function kartRegister(def) {
+  EVENTS[def.key] = {
+    name: def.name, icon: def.icon || '🏎️', desc: def.desc, sub: def.sub, kart: true, circuit: def.id,
+    make: (p, s, c) => new KartEv(p, s, c, def), order: 'asc', unit: 'time', fmt: kfmt, keys: ['Left', 'Right'],
+    tv: { cols: [{ h: 'BEST LAP', cls: 'num', w: 70 }, { h: 'TIME', cls: 'tot', w: 74 }, { h: 'PTS', cls: 'num', w: 40 }], cells: r => [r.att || '', r.val != null ? kfmt(r.val) : r.note, r.pts || 0] }
+  };
+  if (def.key !== 'kart' && !PROGRAMS.gp.ev.includes(def.key)) { PROGRAMS.gp.ev.push(def.key); PROGRAMS.gp.name = `Kart Grand Prix - ${PROGRAMS.gp.ev.length} circuits`; }
+}
+PROGRAMS.gp = { icon: '🏁', name: 'Kart Grand Prix - 1 circuit', desc: 'Every kart circuit back to back.', ev: ['kart'] };
+KTRACKS.list.forEach(kartRegister); KTRACKS.ready = true;
 PROGRAMS.grand.ev.push('kart'); PROGRAMS.grand.name = 'Grand Games - all 19 events';
 PROGRAMS.festival = { icon: '🎉', name: 'Festival Mix - 4 events', desc: 'Kart sprint, bowling, archery and the 100 m.', ev: ['sprint', 'archery', 'bowling', 'kart'] };
