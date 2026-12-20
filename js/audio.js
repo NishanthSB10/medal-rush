@@ -31,35 +31,77 @@ window.Audio2 = (() => {
     sfx = ctx.createGain(); sfx.gain.value = vol.sfx; sfx.connect(master);
     amb = ctx.createGain(); amb.gain.value = vol.music; amb.connect(master);
     nb = noiseBuf(1.5, false); pb = noiseBuf(4, true); cb = clapBuf(3);
-    // crowd bed: many murmuring "voices" — narrow voice-band noise layers, each fluttering at a
-    // different syllable rate, all low-passed. Sounds like a stadium murmur instead of radio static.
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600; lp.Q.value = 0.5;
-    crowdG = ctx.createGain(); crowdG.gain.value = 0.0;
-    lp.connect(crowdG); crowdG.connect(amb);
-    [[260, 3.5], [420, 4], [650, 5], [950, 5], [1350, 6], [1900, 7]].forEach(([f, q], i) => {
-      const src = ctx.createBufferSource(); src.buffer = pb; src.loop = true; src.playbackRate.value = 0.8 + i * 0.07;
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
-      const g = ctx.createGain(); g.gain.value = 0.55;
-      const lfo = ctx.createOscillator(); lfo.frequency.value = 2.3 + Math.random() * 4.5;   // syllable flutter
-      const depth = ctx.createGain(); depth.gain.value = 0.45; lfo.connect(depth); depth.connect(g.gain);
-      src.connect(bp); bp.connect(g); g.connect(lp); src.start(0, Math.random() * 3); lfo.start();
+    // crowd bed: a murmur of many synthetic voices (pitched, vowel-shaped — no noise, so no hiss).
+    // Rendered once, off the main thread, then looped. A second, higher "roar" layer rises with excitement.
+    crowdF = ctx.createBiquadFilter(); crowdF.type = 'lowpass'; crowdF.frequency.value = 1800; crowdF.Q.value = 0.4;
+    crowdG = ctx.createGain(); crowdG.gain.value = 0.0; crowdF.connect(crowdG); crowdG.connect(amb);
+    crowdG2 = ctx.createGain(); crowdG2.gain.value = 0.0; crowdG2.connect(crowdF);
+    const loopIt = (buf, bus) => { if (!buf) return; const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(bus); s.start(0, Math.random() * buf.duration); };
+    renderBabble(14, 5.2, 1, 0.55).then(b => loopIt(b, crowdF)).catch(() => { });
+    renderBabble(22, 6.1, 1.4, 0.15).then(b => loopIt(b, crowdG2)).catch(() => { });
+  }
+  /* Offline-rendered crowd babble: n voices, each a band-limited glottal tone through two formant
+     filters that hop between vowels syllable by syllable, with pauses; a short room tail blurs the
+     talkers into a crowd. `lift` raises pitch/effort (cheering); `gap` is the share of silence. */
+  const VOW = [[730, 1090], [530, 1840], [400, 2000], [570, 840], [440, 1020], [660, 1700], [300, 870]];
+  let glot = null;
+  function renderBabble(n, sec, lift, gap) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!OAC) return Promise.resolve(null);
+    const tail = 1, sr = 22050; let oc;
+    try { oc = new OAC(1, Math.ceil((sec + tail) * sr), sr); } catch (e) { try { oc = new OAC(1, Math.ceil((sec + tail) * 44100), 44100); } catch (e2) { return Promise.resolve(null); } }
+    // glottal source: first 14 harmonics falling ~12 dB/oct — voiced, warm, nothing up in the hiss band
+    const re = new Float32Array(15), im = new Float32Array(15); for (let h = 1; h < 15; h++) im[h] = 1 / (h * h * 0.6 + 0.4);
+    const wave = oc.createPeriodicWave(re, im);
+    // short room tail (decaying, low-passed) — smears syllables into a crowd
+    const irLen = Math.floor(oc.sampleRate * 0.5), ir = oc.createBuffer(1, irLen, oc.sampleRate), irD = ir.getChannelData(0); let lp = 0;
+    for (let i = 0; i < irLen; i++) { lp += ((Math.random() * 2 - 1) - lp) * 0.25; irD[i] = lp * Math.exp(-i / (irLen * 0.22)); }
+    irD[0] = 1;
+    const conv = oc.createConvolver(); conv.normalize = true; conv.buffer = ir;
+    const out = oc.createGain(); out.gain.value = 1.6 / Math.sqrt(n); out.connect(conv); conv.connect(oc.destination);
+    for (let v = 0; v < n; v++) {
+      const female = Math.random() < 0.45, f0 = (female ? 185 + Math.random() * 60 : 100 + Math.random() * 40) * lift;
+      const o = oc.createOscillator(); o.setPeriodicWave(wave);
+      const g = oc.createGain(); g.gain.value = 0;
+      const fa = oc.createBiquadFilter(); fa.type = 'bandpass'; fa.Q.value = 4;
+      const fb = oc.createBiquadFilter(); fb.type = 'bandpass'; fb.Q.value = 6;
+      const fbG = oc.createGain(); fbG.gain.value = 0.55;
+      o.connect(fa); o.connect(fb); fa.connect(g); fb.connect(fbG); fbG.connect(g);
+      const pan = 0.5 + Math.random() * 0.8; const vg = oc.createGain(); vg.gain.value = pan; g.connect(vg); vg.connect(out);
+      let t = Math.random() * 0.6;
+      o.frequency.setValueAtTime(f0, 0); fa.frequency.setValueAtTime(VOW[0][0], 0); fb.frequency.setValueAtTime(VOW[0][1], 0);
+      while (t < sec + tail) {
+        const syl = (0.12 + Math.random() * 0.16) * (lift > 1.2 ? 1.6 : 1), [F1, F2] = VOW[Math.floor(Math.random() * VOW.length)];
+        const amp = 0.5 + Math.random() * 0.5, pf = f0 * (0.9 + Math.random() * 0.25) * (lift > 1.2 ? 1 + Math.random() * 0.25 : 1);
+        o.frequency.linearRampToValueAtTime(pf, t + syl * 0.3);
+        fa.frequency.setTargetAtTime(F1, t, 0.035); fb.frequency.setTargetAtTime(F2, t, 0.035);   // glide (coarticulation), never jump
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + syl * 0.3); g.gain.linearRampToValueAtTime(amp * 0.7, t + syl * 0.75); g.gain.linearRampToValueAtTime(0, t + syl);
+        t += syl + (Math.random() < gap ? 0.15 + Math.random() * 0.5 : 0.01 + Math.random() * 0.05);
+      }
+      o.start(0); o.stop(sec + tail);
+    }
+    const done = buf => {
+      // fold the tail back onto the start so the loop is seamless
+      const L = Math.floor(sec * buf.sampleRate), d = buf.getChannelData(0), res = ctx.createBuffer(1, L, buf.sampleRate), r = res.getChannelData(0);
+      let pk = 0; for (let i = 0; i < L; i++) { r[i] = d[i] + (i < d.length - L ? d[L + i] : 0); pk = Math.max(pk, Math.abs(r[i])); }
+      const k = pk > 0 ? 0.9 / pk : 1; for (let i = 0; i < L; i++) r[i] *= k;
+      return res;
+    };
+    return new Promise((ok, no) => {
+      oc.oncomplete = e => { try { ok(done(e.renderedBuffer)); } catch (er) { no(er); } };
+      try { const p = oc.startRendering(); if (p && p.then) p.then(b => { oc.oncomplete = null; ok(done(b)); }, no); } catch (e) { no(e); }
     });
-    crowdF = lp;
-    // excitement layer: distant applause + roar, faded in with excitement
-    const ap = ctx.createBufferSource(); ap.buffer = cb; ap.loop = true;
-    const apf = ctx.createBiquadFilter(); apf.type = 'bandpass'; apf.frequency.value = 1700; apf.Q.value = 0.6;
-    crowdG2 = ctx.createGain(); crowdG2.gain.value = 0.0;
-    ap.connect(apf); apf.connect(crowdG2); crowdG2.connect(amb); ap.start();
   }
   /* sparse claps (short decaying clicks) — applause texture instead of continuous hiss */
   function clapBuf(sec) {
     const sr = ctx.sampleRate, b = ctx.createBuffer(1, sr * sec, sr), d = b.getChannelData(0);
-    const n = Math.floor(sec * 260);
+    // each clap: a tiny burst exciting a hand-cavity resonance (0.8-1.6 kHz) — a "pap", not a hiss
+    const n = Math.floor(sec * 70);
     for (let k = 0; k < n; k++) {
-      const at = Math.floor(Math.random() * (d.length - 400)), len = 120 + Math.floor(Math.random() * 160), a = 0.25 + Math.random() * 0.75;
-      for (let i = 0; i < len; i++) d[at + i] += (Math.random() * 2 - 1) * a * Math.exp(-i / (len * 0.25));
+      const at = Math.floor(Math.random() * (d.length - 900)), a = 0.3 + Math.random() * 0.7, f = 800 + Math.random() * 800;
+      const w = 2 * Math.PI * f / sr, rr = 0.985, c1 = 2 * rr * Math.cos(w), c2 = -rr * rr; let y1 = 0, y2 = 0;
+      for (let i = 0; i < 880; i++) { const x = i < 40 ? (Math.random() * 2 - 1) * (1 - i / 40) : 0, y = x + c1 * y1 + c2 * y2; y2 = y1; y1 = y; d[at + i] += y * a * 0.08; }
     }
-    for (let i = 0; i < d.length; i++) d[i] *= 0.35;
+    let pk = 0; for (let i = 0; i < d.length; i++) pk = Math.max(pk, Math.abs(d[i])); for (let i = 0; i < d.length; i++) d[i] *= 0.6 / (pk || 1);
     return b;
   }
   /* a crowd of synthetic voices singing a vowel (formants), gliding in pitch — cheers, oohs, awws */
@@ -89,17 +131,17 @@ window.Audio2 = (() => {
   function applause(dur, gain, at = 0, bus) {
     if (!ctx) return;
     const t = ctx.currentTime + at, s = ctx.createBufferSource(); s.buffer = cb; s.loop = true;
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1900; f.Q.value = 0.5;
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.25); g.gain.setTargetAtTime(0.0001, t + dur * 0.6, dur * 0.2);
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2600; f.Q.value = 0.5;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain * 0.7, t + 0.25); g.gain.setTargetAtTime(0.0001, t + dur * 0.6, dur * 0.2);
     s.connect(f); f.connect(g); g.connect(bus || sfx); s.start(t, Math.random() * 2); s.stop(t + dur + 1);
   }
   let swellT = 0;
   function crowdLevel(ex, wave) {
     if (!ctx) return;
     const t = ctx.currentTime, sw = Math.max(0, swellT - t) > 0 ? 0.25 : 0;
-    crowdG.gain.setTargetAtTime(0.05 + ex * 0.22 + wave * 0.1 + sw * 0.6, t, 0.25);
-    crowdF.frequency.setTargetAtTime(2200 + ex * 1200, t, 0.3);
-    crowdG2.gain.setTargetAtTime(Math.max(0, ex - 0.4) * 0.5 + wave * 0.2 + sw * 0.5, t, 0.2);
+    crowdG.gain.setTargetAtTime(0.035 + ex * 0.1 + wave * 0.05 + sw * 0.15, t, 0.3);
+    crowdF.frequency.setTargetAtTime(1500 + ex * 1100, t, 0.3);
+    crowdG2.gain.setTargetAtTime(Math.min(1, Math.max(0, ex - 0.3) * 1.2 + wave * 0.5 + sw * 1.5), t, 0.25);
   }
   function burst(dur, freq, q, gain, type = 'lowpass', at = 0, bus, sweep) {
     if (!ctx) return;
@@ -129,7 +171,7 @@ window.Audio2 = (() => {
   function bell(f, gain = 0.12, at = 0, dur = 0.9) { tone(f, dur, 'sine', gain, at); tone(f * 2.01, dur * 0.6, 'sine', gain * 0.45, at); tone(f * 3.98, dur * 0.35, 'sine', gain * 0.2, at); }
   let lastTap = 0;
   const A = {
-    init, crowdLevel,
+    init, crowdLevel, _renderBabble: (n, sec, lift, gap) => renderBabble(n, sec, lift, gap),
     get ctx() { return ctx; },
     gun() { burst(0.08, 5000, 0.3, 1.4, 'highpass'); burst(0.5, 3000, 0.4, 1.1); burst(1.4, 400, 0.6, 0.6); tone(90, 0.25, 'sine', 0.7, 0, 0.5); burst(1.6, 900, 0.8, 0.12, 'bandpass', 0.12); },
     tap() { const t = ctx ? ctx.currentTime : 0; if (t - lastTap < 0.02) return; lastTap = t; tone(1500 + Math.random() * 120, 0.03, 'square', 0.03); },
@@ -143,12 +185,15 @@ window.Audio2 = (() => {
     /* engine voice for vehicles: returns {set(speed01, load01), stop()} */
     engine() {
       if (!ctx) return { set() { }, stop() { } };
-      const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
-      o1.type = 'sawtooth'; o2.type = 'square'; o2.detune.value = -1200 + 7; lp.type = 'lowpass'; lp.frequency.value = 700; lp.Q.value = 2;
-      g.gain.value = 0.0001; o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(sfx); o1.start(); o2.start();
+      // band-limited "firing" wave (10 harmonics, odd ones stronger) + a sine sub an octave down
+      const re = new Float32Array(11), im = new Float32Array(11); for (let h = 1; h < 11; h++) im[h] = (h % 2 ? 1 : 0.45) / Math.pow(h, 1.3);
+      const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain(), g2 = ctx.createGain();
+      o1.setPeriodicWave(ctx.createPeriodicWave(re, im)); o2.type = 'sine';
+      lp.type = 'lowpass'; lp.frequency.value = 600; lp.Q.value = 0.7; g2.gain.value = 0.6;
+      g.gain.value = 0.0001; o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(sfx); o1.start(); o2.start();
       let dead = false;
       return {
-        set(sp, load = 0.5) { if (dead) return; const t = ctx.currentTime, f = 55 + sp * 165; o1.frequency.setTargetAtTime(f, t, 0.05); o2.frequency.setTargetAtTime(f, t, 0.05); lp.frequency.setTargetAtTime(500 + sp * 1300 + load * 600, t, 0.08); g.gain.setTargetAtTime(0.035 + load * 0.05, t, 0.08); },
+        set(sp, load = 0.5) { if (dead) return; const t = ctx.currentTime, f = 48 + sp * 150; o1.frequency.setTargetAtTime(f, t, 0.12); o2.frequency.setTargetAtTime(f / 2, t, 0.12); lp.frequency.setTargetAtTime(380 + sp * 700 + load * 350, t, 0.15); g.gain.setTargetAtTime(0.05 + load * 0.06, t, 0.12); },
         stop() { if (dead) return; dead = true; const t = ctx.currentTime; g.gain.setTargetAtTime(0.0001, t, 0.1); o1.stop(t + 0.5); o2.stop(t + 0.5); }
       };
     },

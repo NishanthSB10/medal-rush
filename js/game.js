@@ -344,7 +344,7 @@ Net.onMsg = m => {
     case 'final': if (fromHost(m)) onFinal(); return;
     case 'menu': if (fromHost(m)) backToMenu(); return;
     case 'hello': if (Net.host && Net.online) lobbyHello(m); return;
-    case 'ping': if (Net.host && Net.online) { G.lobby.seen.set(m.f, performance.now()); if (!G.lobby.players.find(p => p.id === m.f) && m.name) lobbyHello(m); } return;
+    case 'ping': if (Net.host && Net.online) { G.lobby.seen.set(m.f, performance.now()); const pl = G.lobby.players.find(p => p.id === m.f); if (!pl && m.name) lobbyHello(m); else if (pl && !G.sess && lobbyProfile(pl, m)) pushLobby(); } return;
     case 'lobby': if (!Net.host) lobbyUpdate(m); return;
     case 'sync?': if (Net.host && Net.online) { const c = G.crit || {}; Net.send({ t: 'sync', to: m.f, stage: G.sess ? G.stage : 'menu', sess: G.sess ? c.sess : null, ev: c.ev || null, res: c.res || null }, { local: false }); } return;
     case 'sync': if (!Net.host && m.to === Net.myId && fromHost(m)) onSync(m); return;
@@ -360,7 +360,48 @@ Net.onMsg = m => {
 function fromHost(m) { return !Net.online || m.f === Net.myId && Net.host || m.f === G.lobby.hostId; }
 
 /* ---------------- online lobby ---------------- */
-function myName() { return (G.locals[0] && G.locals[0].name) || 'Player'; }
+function cleanName(s, i = 0) { return String(s || '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Player ' + (i + 1); }
+function myName() { return cleanName(G.locals[0] && G.locals[0].name); }
+/* host: apply a guest's new name / colour (colour only if nobody else has it) */
+function lobbyProfile(pl, m) {
+  let ch = false; const nm = m.name ? cleanName(m.name) : pl.name;
+  if (nm !== pl.name) { pl.name = nm; ch = true; }
+  if (m.color != null && m.color !== pl.color && !G.lobby.players.some(q => q !== pl && q.color === m.color)) { pl.color = m.color; ch = true; }
+  return ch;
+}
+/* a name box bound to G.locals[i]: live save, select-all on focus, Enter to finish, blank -> "Player N" */
+function bindName(inp, idx, after) {
+  // select the whole name on focus — the click's mouseup / tap would otherwise drop the selection
+  let fresh = false; const sel = () => { try { inp.select(); } catch (e) { } };
+  inp.onfocus = () => { fresh = true; sel(); setTimeout(() => fresh && sel(), 0); setTimeout(() => fresh && sel(), 80); };
+  inp.onmouseup = e => { if (fresh) { e.preventDefault(); sel(); } };
+  inp.ontouchend = () => { if (fresh) setTimeout(() => fresh && sel(), 0); };
+  inp.addEventListener('beforeinput', () => { fresh = false; });
+  inp.oninput = () => { fresh = false; const i = idx(); if (!G.locals[i]) return; G.locals[i].name = inp.value.slice(0, 16); store.set('mr_locals', G.locals); updateSubs && updateSubs(); after && after(false); };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') inp.blur(); };
+  inp.onkeyup = e => e.stopPropagation();
+  inp.onblur = () => { const i = idx(); if (!G.locals[i]) return; const v = cleanName(inp.value, i); G.locals[i].name = v; inp.value = v; store.set('mr_locals', G.locals); updateSubs && updateSubs(); after && after(true); };
+}
+/* "Your name" (player 1) on the Online page and inside a room */
+function syncMyProfile() {
+  ['onName', 'lobName'].forEach(id => { const e = $(id); if (e && document.activeElement !== e) e.value = G.locals[0].name; });
+  ['onSw', 'lobSw'].forEach(id => { const e = $(id); if (e) e.style.background = hex(myColor()); });
+}
+let profT = 0;
+function pushMyProfile(now) {
+  clearTimeout(profT);
+  profT = setTimeout(() => {
+    if (!Net.online || !G.lobby) return;
+    if (Net.host) { const me = G.lobby.players.find(p => p.id === Net.myId); if (me && lobbyProfile(me, { name: myName(), color: myColor() })) { pushLobby(); renderLobby(); } }
+    else if (G.joined) Net.send({ t: 'ping', name: myName(), color: myColor() }, { local: false });
+  }, now ? 0 : 450);
+}
+['onName', 'lobName'].forEach(id => bindName($(id), () => 0, done => { syncMyProfile(); pushMyProfile(done); }));
+['onSw', 'lobSw'].forEach(id => $(id).onclick = () => {
+  const l = G.locals[0], taken = (Net.online && G.lobby && G.lobby.players || []).filter(p => p.id !== Net.myId).map(p => p.color);
+  let c = l.color; for (let k = 0; k < COLORS.length; k++) { c = COLORS[(COLORS.indexOf(c) + 1) % COLORS.length]; if (!taken.includes(c)) break; }
+  l.color = c; store.set('mr_locals', G.locals); Audio2.ui('toggle'); syncMyProfile(); pushMyProfile(true); if (G.screen === 'menu') renderMenu();
+});
 function myColor() { return (G.locals[0] && G.locals[0].color) || COLORS[0]; }
 async function hostOnline() {
   $('netErr').textContent = 'Opening a room…'; $('hostBtn').disabled = true;
@@ -412,7 +453,9 @@ async function joinOnline(code) {
 function lobbyUpdate(m) {
   if (G.lobby.hostId && G.lobby.hostId !== m.f) return;
   G.lobby.hostId = m.f; G.lastHost = performance.now(); netBanner(null);
-  G.lobby.players = m.players || []; G.lobby.pick = m.pick; G.lobby.cust = m.cust; G.lobby.cpu = m.cpu; G.lobby.busy = m.busy;
+  G.lobby.players = m.players || []; G.lobby.pick = m.pick;
+  { const me = G.lobby.players.find(p => p.id === Net.myId); // the host gave us another colour because ours is taken: adopt it
+    if (me && me.color !== G.locals[0].color && G.lobby.players.some(p => p !== me && p.color === G.locals[0].color)) { G.locals[0].color = me.color; store.set('mr_locals', G.locals); } } G.lobby.cust = m.cust; G.lobby.cpu = m.cpu; G.lobby.busy = m.busy;
   if (!G.joined && G.lobby.players.some(p => p.id === Net.myId)) { G.joined = true; $('netErr').textContent = ''; if (!G.wasJoined && !G.sess) show('lobby'); toast((G.wasJoined ? 'Back in room ' : 'Joined room ') + Net.code); G.wasJoined = true; }
   else if (G.joined && !G.lobby.players.some(p => p.id === Net.myId)) G.joined = false;   // the host dropped us: the next ping re-joins
   // missed a "next event" / "results" message while asleep? ask the host to re-send it
@@ -432,6 +475,7 @@ function leaveOnline(msg) {
   show('menu'); renderMenu(); if (msg) { $('netErr').textContent = msg; menuPage('pOnline'); }
 }
 function renderLobby() {
+  syncMyProfile();
   $('lobCode').textContent = Net.code;
   $('lobLink').value = location.origin + location.pathname + '?room=' + Net.code;
   const up = Net.brokersUp; $('lobNet').innerHTML = up ? `<i class="ok"></i>Connected · ${up}/3 relays` : '<i></i>Connecting…';
@@ -524,9 +568,10 @@ function chipRow(el, n0, n1, val, onSet) {
   el.querySelectorAll('button').forEach(b => b.onclick = () => { Audio2.ui('toggle'); el.querySelectorAll('button').forEach(o => o.classList.toggle('on', o === b)); onSet(+b.dataset.v); });
 }
 function renderMenu() {
+  syncMyProfile();
   const pl = $('plist');
-  pl.innerHTML = G.locals.map((l, i) => `<div class="prow"><button class="sw" data-i="${i}" style="background:${hex(l.color)}" title="Change colour" aria-label="Change colour"></button><input type="text" maxlength="16" value="${esc(l.name)}" data-i="${i}" aria-label="Name"><span class="keys"><kbd>${KEYSETS[i].lt}</kbd><kbd>${KEYSETS[i].la}</kbd></span>${i ? `<button class="x" data-i="${i}" aria-label="Remove">✕</button>` : '<span class="x0"></span>'}</div>`).join('');
-  pl.querySelectorAll('input').forEach(inp => inp.oninput = () => { G.locals[+inp.dataset.i].name = inp.value; store.set('mr_locals', G.locals); });
+  pl.innerHTML = G.locals.map((l, i) => `<div class="prow"><button class="sw" data-i="${i}" style="background:${hex(l.color)}" title="Change colour" aria-label="Change colour"></button><input type="text" maxlength="16" value="${esc(l.name)}" data-i="${i}" placeholder="Player ${i + 1}" autocomplete="off" spellcheck="false" aria-label="Player ${i + 1} name"><span class="keys"><kbd>${KEYSETS[i].lt}</kbd><kbd>${KEYSETS[i].la}</kbd></span>${i ? `<button class="x" data-i="${i}" aria-label="Remove">✕</button>` : '<span class="x0"></span>'}</div>`).join('');
+  pl.querySelectorAll('input').forEach(inp => bindName(inp, () => +inp.dataset.i));
   pl.querySelectorAll('.sw').forEach(sw => sw.onclick = () => { const l = G.locals[+sw.dataset.i]; l.color = COLORS[(COLORS.indexOf(l.color) + 1) % COLORS.length]; store.set('mr_locals', G.locals); Audio2.ui('toggle'); renderMenu(); });
   pl.querySelectorAll('.x').forEach(b => b.onclick = () => { G.locals.splice(+b.dataset.i, 1); store.set('mr_locals', G.locals); Audio2.ui('back'); renderMenu(); });
   $('addP').disabled = G.locals.length >= 4;
@@ -541,6 +586,7 @@ function menuPage(id) {
   if (G.screen !== 'menu') { if (id === 'pSettings') { G.setBack = G.screen; show('menu'); } else return; }
   document.querySelectorAll('#menu .mpage').forEach(p => p.classList.toggle('on', p.id === id));
   $('menu').dataset.page = id; $('menu').scrollTop = 0;
+  if (id === 'pPlayers' || id === 'pOnline') renderMenu();   // names typed on one page show on the other
 }
 document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { Audio2.init(); Audio2.ui(); menuPage(b.dataset.page); });
 document.querySelectorAll('#menu .back').forEach(b => b.onclick = () => {

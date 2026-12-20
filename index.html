@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>Medal Rush: Track &amp; Field Party</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='38' r='20' fill='%23ffd34d' stroke='%23b8860b' stroke-width='4'/><path d='M20 4l12 18L44 4' fill='none' stroke='%23d62828' stroke-width='7'/></svg>">
-<link rel="stylesheet" href="style.css?v=36">
+<link rel="stylesheet" href="style.css?v=37">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -77,6 +77,8 @@
   <section id="pOnline" class="mpage">
     <div class="phd"><button class="back" aria-label="Back">‹</button><h2>Online</h2></div>
     <div class="pbody narrow" id="onlineBox">
+      <div class="lbl">Your name</div>
+      <div class="nmrow"><button class="sw" id="onSw" title="Change colour" aria-label="Change colour"></button><input id="onName" type="text" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false" aria-label="Your name"></div>
       <button id="hostBtn" class="bigopt"><span class="hi">+</span><span><b>Create private room</b><small>Get a code to share</small></span></button>
       <div class="or">or join one</div>
       <div class="joinrow"><input id="codeIn" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false"><button id="joinBtn" class="go">Join</button></div>
@@ -99,6 +101,8 @@
       <div class="codebox"><div class="muted">Room code</div><div class="code" id="lobCode">-----</div>
         <div class="linkrow"><input id="lobLink" readonly><button id="copyBtn" class="ghost">Copy link</button></div>
         <div id="lobNet" class="net"></div></div>
+      <div class="lbl">Your name</div>
+      <div class="nmrow"><button class="sw" id="lobSw" title="Change colour" aria-label="Change colour"></button><input id="lobName" type="text" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false" aria-label="Your name"></div>
       <div class="lbl">Athletes</div>
       <div id="lobList"></div>
       <div id="lobCpu"><div class="lbl">CPU athletes <b id="cpuV2">2</b></div><div class="chips" id="cpuChips2"></div><input id="cpuN2" type="hidden" value="2"></div>
@@ -149,19 +153,19 @@
 <script src="vendor/three/postprocessing/RenderPass.js"></script>
 <script src="vendor/three/postprocessing/ShaderPass.js"></script>
 <script src="vendor/three/postprocessing/UnrealBloomPass.js"></script>
-<script src="js/audio.js?v=36"></script>
-<script src="js/world.js?v=36"></script>
-<script src="js/gfx.js?v=36"></script>
-<script src="js/athlete.js?v=36"></script>
-<script src="js/anim.js?v=36"></script>
-<script src="js/net.js?v=36"></script>
-<script src="js/fx.js?v=36"></script>
-<script src="js/events.js?v=36"></script>
-<script src="js/events2.js?v=36"></script>
-<script src="js/events3.js?v=36"></script>
-<script src="js/events4.js?v=36"></script>
-<script src="js/events5.js?v=36"></script>
-<script src="js/cine.js?v=36"></script>
-<script src="js/game.js?v=36"></script>
+<script src="js/audio.js?v=37"></script>
+<script src="js/world.js?v=37"></script>
+<script src="js/gfx.js?v=37"></script>
+<script src="js/athlete.js?v=37"></script>
+<script src="js/anim.js?v=37"></script>
+<script src="js/net.js?v=37"></script>
+<script src="js/fx.js?v=37"></script>
+<script src="js/events.js?v=37"></script>
+<script src="js/events2.js?v=37"></script>
+<script src="js/events3.js?v=37"></script>
+<script src="js/events4.js?v=37"></script>
+<script src="js/events5.js?v=37"></script>
+<script src="js/cine.js?v=37"></script>
+<script src="js/game.js?v=37"></script>
 </body>
 </html>
