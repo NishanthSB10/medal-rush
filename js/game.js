@@ -882,6 +882,35 @@ function updateDecor(dt, t) {
   }
 }
 
+/* ---------------- whose turn ----------------
+   Turn-based events (jumps, throws, lifting, archery, trap, vault, bowling) with 2+ human players:
+   a persistent pill under the clock — gold "YOUR TURN" when it's yours (with a cue the moment it starts),
+   otherwise "<name>'s turn". Display only: nothing is sent over the network. */
+const TurnBar = (() => {
+  const el = $('turnBar'); let key = '', mineSeq = null;
+  function humans() { return G.sess ? G.sess.parts.filter(p => !p.cpu).length : 0; }
+  function tick() {
+    const ev = G.ev, p = ev && typeof TurnEv !== 'undefined' && ev instanceof TurnEv && !ev.dead && G.screen === 'hud' ? ev.active : null;
+    if (!p || humans() < 2) { if (key) { key = ''; el.classList.add('hidden'); el.innerHTML = ''; } return; }
+    const mine = ev.ctx.isLocalHuman(p), locals = G.sess.parts.filter(q => !q.cpu && ev.ctx.isLocalHuman(q)).length;
+    const state = mine ? (ev.attemptDone ? 'done' : 'go') : 'wait';
+    const k = p.id + '|' + ev.turnN + '|' + state;
+    if (k === key) return; key = k;
+    const dot = `<i style="background:${hex(p.color)}"></i>`;
+    el.className = mine ? (state === 'go' ? 'mine' : 'mine done') : 'other';
+    if (mine) el.innerHTML = `${dot}<b>${state === 'go' ? 'Your turn' : 'Done'}</b>${locals > 1 ? `<span>${esc(p.name)}</span>` : ''}`;
+    else el.innerHTML = `${dot}<b>${esc(p.name)}</b><span>${p.cpu ? 'CPU turn' : 'is up · waiting'}</span>`;
+    // the moment it becomes your turn: a clear cue (once per turn)
+    const seq = p.id + '|' + ev.turnN;
+    if (mine && state === 'go' && mineSeq !== seq) {
+      mineSeq = seq; el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+      try { window.FX && FX.pop && FX.pop('Your turn', { kind: 'gold', sub: locals > 1 ? p.name : '', ms: 1300, size: 'big', sound: false }); } catch (e) { }
+      try { Audio2.ui && Audio2.ui('toggle'); window.FX && FX.haptic && FX.haptic([20, 40, 20]); } catch (e) { }
+    }
+  }
+  return { tick };
+})();
+
 /* ---------------- main loop ---------------- */
 let last = performance.now(), stT = 0, fpsN = 0, fpsT = 0, lastFrame = performance.now();
 /* a hidden tab gets no animation frames: keep online games moving (no drawing) so a
@@ -897,6 +926,7 @@ Net.every(() => {
 }, 100);
 function frame(now) {
   requestAnimationFrame(frame);
+  try { TurnBar.tick(); } catch (e) { }
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   const t = World.time;
   const sdt = G.paused ? 0 : dt * G.timeScale * (window.FX ? FX.tick(dt) : 1);
